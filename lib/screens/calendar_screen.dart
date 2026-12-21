@@ -77,203 +77,279 @@ class _CalendarScreenState extends State<CalendarScreen> {
         .where((t) => !t.isCompleted && !t.isOverdue(now))
         .toList();
     final completedTasks = dayTasks.where((t) => t.isCompleted).toList();
+    final isDesktop =
+        MediaQuery.sizeOf(context).width >= AppTokens.desktopBreakpoint;
 
-    return ListView(
-      padding: const EdgeInsets.fromLTRB(
-        AppTokens.xl,
-        AppTokens.xl,
-        AppTokens.xl,
-        100,
-      ),
+    return Stack(
       children: [
-        // ── Header ───────────────────────────────────────────────────────
-        Row(
-          children: [
-            Expanded(
-              child: Text(
-                'Calendar',
-                style: Theme.of(context).textTheme.headlineMedium,
-              ),
+        // ── Subtle layered teal mountain waves (top-right) ───────────────
+        Positioned(
+          top: 0,
+          right: 0,
+          width: 240,
+          height: 112,
+          child: IgnorePointer(
+            child: CustomPaint(
+              painter: _CalendarWavesPainter(isDark: context.isDark),
             ),
-            TextButton.icon(
-              onPressed: _goToToday,
-              icon: const Icon(Icons.today_rounded, size: 16),
-              label: const Text('Today'),
-            ),
-          ],
-        ),
-        const SizedBox(height: AppTokens.md),
-
-        // ── View switcher ─────────────────────────────────────────────────
-        Container(
-          decoration: BoxDecoration(
-            color: context.clrSurfaceSubtle,
-            borderRadius: BorderRadius.circular(AppTokens.radiusMd),
           ),
-          padding: const EdgeInsets.all(3),
-          child: Row(
-            children: CalendarViewMode.values.map((m) {
-              final selected = m == _mode;
-              return Expanded(
-                child: GestureDetector(
-                  onTap: () => setState(() => _mode = m),
-                  child: AnimatedContainer(
-                    duration: AppTokens.fast,
-                    padding: const EdgeInsets.symmetric(vertical: 7),
-                    decoration: BoxDecoration(
-                      color: selected
-                          ? context.clrSurface
-                          : Colors.transparent,
-                      borderRadius:
-                          BorderRadius.circular(AppTokens.radiusSm),
-                      boxShadow: selected
-                          ? [
-                              BoxShadow(
-                                color:
-                                    Colors.black.withValues(alpha: 0.08),
-                                blurRadius: 4,
-                                offset: const Offset(0, 1),
-                              ),
-                            ]
-                          : null,
-                    ),
+        ),
+
+        SafeArea(
+          bottom: false,
+          child: ListView(
+            padding: const EdgeInsets.fromLTRB(
+              AppTokens.xl,
+              AppTokens.sm,
+              AppTokens.xl,
+              116,
+            ),
+            children: [
+              // ── Brand row (mobile; desktop shows it in sidebar) ────────
+              if (!isDesktop)
+                Padding(
+                  padding: const EdgeInsets.only(top: 4, bottom: 18),
+                  child: Row(
+                    children: [
+                      ClipOval(
+                        child: Image.asset(
+                          'assets/images/app_logo.jpg',
+                          width: 34,
+                          height: 34,
+                          fit: BoxFit.cover,
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Text(
+                        'DPS TODO',
+                        style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                              fontSize: 17,
+                              fontWeight: FontWeight.w800,
+                              letterSpacing: -0.3,
+                              color: context.clrTextPrimary,
+                            ),
+                      ),
+                    ],
+                  ),
+                )
+              else
+                const SizedBox(height: AppTokens.sm),
+
+              // ── Header ─────────────────────────────────────────────────
+              Row(
+                children: [
+                  Expanded(
                     child: Text(
-                      m.label,
-                      textAlign: TextAlign.center,
-                      style: TextStyle(
-                        fontSize: 13,
-                        fontWeight: selected
-                            ? FontWeight.w600
-                            : FontWeight.w500,
-                        color: selected
-                            ? context.clrPrimary
-                            : context.clrTextSecondary,
+                      'Calendar',
+                      style: Theme.of(context).textTheme.headlineMedium?.copyWith(
+                            fontSize: 28,
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: -0.6,
+                            color: context.clrTextPrimary,
+                          ),
+                    ),
+                  ),
+                  TextButton.icon(
+                    onPressed: _goToToday,
+                    style: TextButton.styleFrom(
+                      foregroundColor: context.clrPrimary,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 8,
+                      ),
+                      textStyle: const TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    icon: const Icon(Icons.event_available_outlined, size: 20),
+                    label: const Text('Today'),
+                  ),
+                ],
+              ),
+              const SizedBox(height: AppTokens.md),
+
+              // ── View switcher (Monthly / Weekly / Daily) ───────────────
+              Container(
+                decoration: BoxDecoration(
+                  color: context.clrSurfaceSubtle,
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: context.clrBorder),
+                ),
+                padding: const EdgeInsets.all(3),
+                child: Row(
+                  children: CalendarViewMode.values.map((m) {
+                    final selected = m == _mode;
+                    return Expanded(
+                      child: GestureDetector(
+                        onTap: () => setState(() => _mode = m),
+                        child: AnimatedContainer(
+                          duration: AppTokens.fast,
+                          padding: const EdgeInsets.symmetric(vertical: 9),
+                          decoration: BoxDecoration(
+                            color: selected
+                                ? context.clrPrimary
+                                : Colors.transparent,
+                            borderRadius: BorderRadius.circular(11),
+                          ),
+                          child: Text(
+                            m.label,
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                              fontSize: 14,
+                              fontWeight:
+                                  selected ? FontWeight.w700 : FontWeight.w500,
+                              color: selected
+                                  ? Colors.white
+                                  : context.clrTextSecondary,
+                            ),
+                          ),
+                        ),
+                      ),
+                    );
+                  }).toList(),
+                ),
+              ),
+              const SizedBox(height: AppTokens.lg),
+
+              // ── Calendar card ──────────────────────────────────────────
+              Container(
+                padding: const EdgeInsets.fromLTRB(12, 14, 12, 14),
+                decoration: BoxDecoration(
+                  color: context.clrSurface,
+                  borderRadius: BorderRadius.circular(22),
+                  boxShadow: [
+                    BoxShadow(
+                      color: Colors.black
+                          .withValues(alpha: context.isDark ? 0.25 : 0.05),
+                      blurRadius: 18,
+                      offset: const Offset(0, 5),
+                    ),
+                  ],
+                ),
+                child: Column(
+                  children: [
+                    _PeriodNav(
+                      title: _periodTitle(),
+                      onPrev: () => _stepPeriod(-1),
+                      onNext: () => _stepPeriod(1),
+                    ),
+                    if (_mode == CalendarViewMode.monthly) ...[
+                      const SizedBox(height: 10),
+                      _buildMonthGrid(now),
+                    ] else if (_mode == CalendarViewMode.weekly) ...[
+                      const SizedBox(height: 10),
+                      _buildWeekStrip(now),
+                    ] else ...[
+                      const SizedBox(height: 10),
+                      Text(
+                        DateFormat('EEEE, MMMM d').format(_selectedDate),
+                        style: Theme.of(context).textTheme.bodyMedium,
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        '${dayTasks.length} '
+                        '${dayTasks.length == 1 ? 'task' : 'tasks'} scheduled',
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                          color: context.clrPrimary,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              const SizedBox(height: AppTokens.xxl),
+
+              // ── Selected date header ───────────────────────────────────
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      DateFormat('EEEE, MMMM d').format(_selectedDate),
+                      style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                            fontSize: 20,
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: -0.4,
+                            color: context.clrTextPrimary,
+                          ),
+                    ),
+                  ),
+                  FilledButton.icon(
+                    onPressed: () => showTaskEditor(
+                      context: context,
+                      store: widget.store,
+                      initialDate: _selectedDate,
+                    ),
+                    icon: const Icon(Icons.add_rounded, size: 18),
+                    label: const Text('Add'),
+                    style: FilledButton.styleFrom(
+                      backgroundColor: context.clrPrimary,
+                      foregroundColor: Colors.white,
+                      minimumSize: const Size(44, 38),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 16,
+                        vertical: 8,
+                      ),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(20),
+                      ),
+                      textStyle: const TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w600,
                       ),
                     ),
                   ),
-                ),
-              );
-            }).toList(),
-          ),
-        ),
-        const SizedBox(height: AppTokens.md),
-
-        // ── Calendar card ─────────────────────────────────────────────────
-        Container(
-          padding: const EdgeInsets.all(AppTokens.md),
-          decoration: BoxDecoration(
-            color: context.clrSurface,
-            borderRadius: BorderRadius.circular(AppTokens.radiusLg),
-            border: Border.all(color: context.clrBorder),
-          ),
-          child: Column(
-            children: [
-              _PeriodNav(
-                title: _periodTitle(),
-                onPrev: () => _stepPeriod(-1),
-                onNext: () => _stepPeriod(1),
+                ],
               ),
-              if (_mode == CalendarViewMode.monthly) ...[
-                const SizedBox(height: 8),
-                _buildMonthGrid(now),
-              ] else if (_mode == CalendarViewMode.weekly) ...[
-                const SizedBox(height: 8),
-                _buildWeekStrip(now),
-              ] else ...[
-                const SizedBox(height: 8),
-                Text(
-                  DateFormat('EEEE, MMMM d').format(_selectedDate),
-                  style: Theme.of(context).textTheme.bodyMedium,
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  '${dayTasks.length} '
-                  '${dayTasks.length == 1 ? 'task' : 'tasks'} scheduled',
-                  style: TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w500,
+              const SizedBox(height: AppTokens.md),
+
+              // ── Task list ──────────────────────────────────────────────
+              if (dayTasks.isEmpty)
+                _EmptyDay(
+                  date: _selectedDate,
+                  onAdd: () => showTaskEditor(
+                    context: context,
+                    store: widget.store,
+                    initialDate: _selectedDate,
+                  ),
+                )
+              else ...[
+                if (overdueTasks.isNotEmpty) ...[
+                  _SectionLabel(
+                    label: 'Overdue (${overdueTasks.length})',
+                    color: context.clrDanger,
+                  ),
+                  const SizedBox(height: 8),
+                  _TaskBox(tasks: overdueTasks, now: now, store: widget.store),
+                  const SizedBox(height: 16),
+                ],
+                if (pendingTasks.isNotEmpty) ...[
+                  _SectionLabel(
+                    label: 'Scheduled (${pendingTasks.length})',
                     color: context.clrPrimary,
                   ),
-                ),
+                  const SizedBox(height: 8),
+                  _TaskBox(tasks: pendingTasks, now: now, store: widget.store),
+                  const SizedBox(height: 16),
+                ],
+                if (completedTasks.isNotEmpty) ...[
+                  _SectionLabel(
+                    label: 'Completed (${completedTasks.length})',
+                    color: context.clrSuccess,
+                  ),
+                  const SizedBox(height: 8),
+                  _TaskBox(
+                    tasks: completedTasks,
+                    now: now,
+                    store: widget.store,
+                  ),
+                ],
               ],
             ],
           ),
         ),
-        const SizedBox(height: AppTokens.xl),
-
-        // ── Selected date header ──────────────────────────────────────────
-        Row(
-          children: [
-            Expanded(
-              child: Text(
-                DateFormat('EEEE, MMMM d').format(_selectedDate),
-                style: Theme.of(context).textTheme.titleLarge,
-              ),
-            ),
-            FilledButton.icon(
-              onPressed: () => showTaskEditor(
-                context: context,
-                store: widget.store,
-                initialDate: _selectedDate,
-              ),
-              icon: const Icon(Icons.add_rounded, size: 16),
-              label: const Text('Add'),
-              style: FilledButton.styleFrom(
-                minimumSize: const Size(44, 36),
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                textStyle: const TextStyle(
-                  fontSize: 13,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: AppTokens.sm),
-
-        // ── Task list ─────────────────────────────────────────────────────
-        if (dayTasks.isEmpty)
-          _EmptyDay(
-            date: _selectedDate,
-            onAdd: () => showTaskEditor(
-              context: context,
-              store: widget.store,
-              initialDate: _selectedDate,
-            ),
-          )
-        else ...[
-          if (overdueTasks.isNotEmpty) ...[
-            _SectionLabel(
-              label: 'Overdue (${overdueTasks.length})',
-              color: context.clrDanger,
-            ),
-            const SizedBox(height: 8),
-            _TaskBox(tasks: overdueTasks, now: now, store: widget.store),
-            const SizedBox(height: 16),
-          ],
-          if (pendingTasks.isNotEmpty) ...[
-            _SectionLabel(
-              label: 'Scheduled (${pendingTasks.length})',
-              color: context.clrPrimary,
-            ),
-            const SizedBox(height: 8),
-            _TaskBox(tasks: pendingTasks, now: now, store: widget.store),
-            const SizedBox(height: 16),
-          ],
-          if (completedTasks.isNotEmpty) ...[
-            _SectionLabel(
-              label: 'Completed (${completedTasks.length})',
-              color: context.clrSuccess,
-            ),
-            const SizedBox(height: 8),
-            _TaskBox(
-              tasks: completedTasks,
-              now: now,
-              store: widget.store,
-            ),
-          ],
-        ],
       ],
     );
   }
@@ -325,8 +401,7 @@ class _CalendarScreenState extends State<CalendarScreen> {
     final leadingEmpty = first.weekday % 7;
     final daysInMonth =
         DateTime(_focusedMonth.year, _focusedMonth.month + 1, 0).day;
-    final totalCells =
-        ((leadingEmpty + daysInMonth + 6) ~/ 7) * 7;
+    final totalCells = ((leadingEmpty + daysInMonth + 6) ~/ 7) * 7;
 
     return Column(
       children: [
@@ -340,9 +415,9 @@ class _CalendarScreenState extends State<CalendarScreen> {
                       child: Text(
                         w,
                         style: TextStyle(
-                          fontSize: 11,
-                          fontWeight: FontWeight.w700,
-                          color: context.clrTextMuted,
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                          color: context.clrTextSecondary,
                         ),
                       ),
                     ),
@@ -351,16 +426,16 @@ class _CalendarScreenState extends State<CalendarScreen> {
               )
               .toList(),
         ),
-        const SizedBox(height: 4),
+        const SizedBox(height: 6),
         GridView.builder(
           shrinkWrap: true,
           physics: const NeverScrollableScrollPhysics(),
           itemCount: totalCells,
           gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
             crossAxisCount: 7,
-            mainAxisSpacing: 4,
+            mainAxisSpacing: 6,
             crossAxisSpacing: 4,
-            childAspectRatio: 0.95,
+            childAspectRatio: 0.96,
           ),
           itemBuilder: (context, index) {
             final dayNum = index - leadingEmpty + 1;
@@ -387,6 +462,63 @@ class _CalendarScreenState extends State<CalendarScreen> {
   }
 }
 
+// ── Subtle teal mountain waves (no sun) ───────────────────────────────────
+
+class _CalendarWavesPainter extends CustomPainter {
+  const _CalendarWavesPainter({required this.isDark});
+  final bool isDark;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final w = size.width;
+    final h = size.height;
+
+    final back = Path()
+      ..moveTo(0, h * 0.72)
+      ..quadraticBezierTo(w * 0.32, h * 0.56, w * 0.54, h * 0.28)
+      ..quadraticBezierTo(w * 0.76, h * 0.04, w, h * 0.24)
+      ..lineTo(w, h)
+      ..lineTo(0, h)
+      ..close();
+    canvas.drawPath(
+      back,
+      Paint()
+        ..shader = LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [
+            AppColors.primaryLight.withValues(alpha: isDark ? 0.16 : 0.22),
+            Colors.transparent,
+          ],
+        ).createShader(Rect.fromLTWH(0, 0, w, h)),
+    );
+
+    final front = Path()
+      ..moveTo(w * 0.14, h * 0.76)
+      ..quadraticBezierTo(w * 0.48, h * 0.44, w * 0.72, h * 0.20)
+      ..quadraticBezierTo(w * 0.88, h * 0.42, w, h * 0.38)
+      ..lineTo(w, h)
+      ..lineTo(w * 0.14, h)
+      ..close();
+    canvas.drawPath(
+      front,
+      Paint()
+        ..shader = LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [
+            AppColors.primary.withValues(alpha: isDark ? 0.30 : 0.40),
+            Colors.transparent,
+          ],
+        ).createShader(Rect.fromLTWH(0, h * 0.18, w, h * 0.82)),
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant _CalendarWavesPainter oldDelegate) =>
+      oldDelegate.isDark != isDark;
+}
+
 // ── Period navigation ─────────────────────────────────────────────────────
 
 class _PeriodNav extends StatelessWidget {
@@ -406,7 +538,11 @@ class _PeriodNav extends StatelessWidget {
       children: [
         IconButton(
           tooltip: 'Previous',
-          icon: const Icon(Icons.chevron_left_rounded),
+          icon: Icon(
+            Icons.chevron_left_rounded,
+            size: 26,
+            color: context.clrTextPrimary,
+          ),
           onPressed: onPrev,
           visualDensity: VisualDensity.compact,
         ),
@@ -415,15 +551,20 @@ class _PeriodNav extends StatelessWidget {
             title,
             textAlign: TextAlign.center,
             style: TextStyle(
-              fontSize: 14,
-              fontWeight: FontWeight.w600,
+              fontSize: 18,
+              fontWeight: FontWeight.w700,
+              letterSpacing: -0.3,
               color: context.clrTextPrimary,
             ),
           ),
         ),
         IconButton(
           tooltip: 'Next',
-          icon: const Icon(Icons.chevron_right_rounded),
+          icon: Icon(
+            Icons.chevron_right_rounded,
+            size: 26,
+            color: context.clrTextPrimary,
+          ),
           onPressed: onNext,
           visualDensity: VisualDensity.compact,
         ),
@@ -469,13 +610,13 @@ class _DayCell extends StatelessWidget {
       selected: isSelected,
       child: InkWell(
         onTap: onTap,
-        borderRadius: BorderRadius.circular(AppTokens.radiusMd),
+        borderRadius: BorderRadius.circular(12),
         child: AnimatedContainer(
           duration: AppTokens.fast,
           padding: const EdgeInsets.symmetric(vertical: 6),
           decoration: BoxDecoration(
             color: bgColor,
-            borderRadius: BorderRadius.circular(AppTokens.radiusMd),
+            borderRadius: BorderRadius.circular(12),
           ),
           child: Column(
             mainAxisAlignment: MainAxisAlignment.center,
@@ -496,29 +637,29 @@ class _DayCell extends StatelessWidget {
               Text(
                 '${date.day}',
                 style: TextStyle(
-                  fontSize: 13,
+                  fontSize: 15,
                   fontWeight: isSelected || isToday
                       ? FontWeight.w700
                       : FontWeight.w500,
                   color: textColor,
                 ),
               ),
-              const SizedBox(height: 2),
-              if (taskCount > 0)
+              if (taskCount > 0) ...[
+                const SizedBox(height: 3),
                 Container(
                   width: 5,
                   height: 5,
                   decoration: BoxDecoration(
                     color: isSelected
-                        ? Colors.white.withValues(alpha: 0.7)
+                        ? Colors.white.withValues(alpha: 0.8)
                         : (pendingCount > 0
                             ? context.clrPrimary
                             : context.clrSuccess),
                     shape: BoxShape.circle,
                   ),
-                )
-              else
-                const SizedBox(height: 5),
+                ),
+              ] else
+                const SizedBox(height: 4),
             ],
           ),
         ),
@@ -572,14 +713,21 @@ class _TaskBox extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(AppTokens.radiusLg),
-      child: Container(
-        decoration: BoxDecoration(
-          color: context.clrSurface,
-          borderRadius: BorderRadius.circular(AppTokens.radiusLg),
-          border: Border.all(color: context.clrBorder),
-        ),
+    return Container(
+      decoration: BoxDecoration(
+        color: context.clrSurface,
+        borderRadius: BorderRadius.circular(22),
+        boxShadow: [
+          BoxShadow(
+            color:
+                Colors.black.withValues(alpha: context.isDark ? 0.25 : 0.05),
+            blurRadius: 16,
+            offset: const Offset(0, 4),
+          ),
+        ],
+      ),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(22),
         child: Column(
           children: tasks
               .map(
@@ -617,32 +765,165 @@ class _EmptyDay extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      padding: const EdgeInsets.symmetric(vertical: 32, horizontal: 16),
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(vertical: 26, horizontal: 20),
       decoration: BoxDecoration(
         color: context.clrSurface,
-        borderRadius: BorderRadius.circular(AppTokens.radiusLg),
-        border: Border.all(color: context.clrBorder),
+        borderRadius: BorderRadius.circular(22),
+        boxShadow: [
+          BoxShadow(
+            color:
+                Colors.black.withValues(alpha: context.isDark ? 0.25 : 0.05),
+            blurRadius: 18,
+            offset: const Offset(0, 5),
+          ),
+        ],
       ),
       child: Column(
         children: [
-          Icon(
-            Icons.event_available_outlined,
-            size: 36,
-            color: context.clrTextMuted,
-          ),
-          const SizedBox(height: 10),
+          const _EmptyCalendarIllustration(),
+          const SizedBox(height: 14),
           Text(
             'No tasks for this day.',
-            style: Theme.of(context).textTheme.bodyMedium,
+            style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                  fontSize: 15,
+                  fontWeight: FontWeight.w500,
+                  color: context.clrTextSecondary,
+                ),
             textAlign: TextAlign.center,
           ),
-          const SizedBox(height: 10),
+          const SizedBox(height: 6),
           TextButton.icon(
             onPressed: onAdd,
-            icon: const Icon(Icons.add_rounded, size: 18),
+            style: TextButton.styleFrom(
+              foregroundColor: context.clrPrimary,
+              textStyle: const TextStyle(
+                fontSize: 15,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            icon: const Icon(Icons.add_rounded, size: 20),
             label: const Text('Schedule a task'),
           ),
         ],
+      ),
+    );
+  }
+}
+
+// ── Minimal Fluent-style calendar illustration ────────────────────────────
+
+class _EmptyCalendarIllustration extends StatelessWidget {
+  const _EmptyCalendarIllustration();
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      width: 112,
+      height: 82,
+      child: Stack(
+        alignment: Alignment.center,
+        children: [
+          // Soft warm amber side accent card
+          Positioned(
+            bottom: 8,
+            child: Container(
+              width: 102,
+              height: 46,
+              decoration: BoxDecoration(
+                color: AppColors.warningSoft,
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(
+                  color: AppColors.warningBorder.withValues(alpha: 0.55),
+                ),
+              ),
+            ),
+          ),
+          // Calendar body
+          Positioned(
+            top: 10,
+            child: Container(
+              width: 72,
+              height: 66,
+              decoration: BoxDecoration(
+                color: context.clrSurface,
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: context.clrBorder),
+                boxShadow: [
+                  BoxShadow(
+                    color: AppColors.primary.withValues(alpha: 0.10),
+                    blurRadius: 12,
+                    offset: const Offset(0, 5),
+                  ),
+                ],
+              ),
+              child: Column(
+                children: [
+                  // Teal header bar
+                  Container(
+                    height: 18,
+                    decoration: const BoxDecoration(
+                      gradient: LinearGradient(
+                        colors: [AppColors.primaryLight, AppColors.primary],
+                      ),
+                      borderRadius: BorderRadius.vertical(
+                        top: Radius.circular(13),
+                      ),
+                    ),
+                  ),
+                  Expanded(
+                    child: Center(
+                      child: Container(
+                        width: 30,
+                        height: 30,
+                        decoration: BoxDecoration(
+                          color: AppColors.primarySoft,
+                          borderRadius: BorderRadius.circular(9),
+                          border: Border.all(
+                            color: AppColors.primaryBorder,
+                            width: 1.2,
+                          ),
+                        ),
+                        child: const Icon(
+                          Icons.check_rounded,
+                          size: 19,
+                          color: AppColors.primary,
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          // Calendar binding rings
+          const Positioned(
+            top: 3,
+            left: 34,
+            child: _CalendarRing(),
+          ),
+          const Positioned(
+            top: 3,
+            right: 34,
+            child: _CalendarRing(),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _CalendarRing extends StatelessWidget {
+  const _CalendarRing();
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: 7,
+      height: 15,
+      decoration: BoxDecoration(
+        color: context.clrTextMuted.withValues(alpha: 0.55),
+        borderRadius: BorderRadius.circular(4),
       ),
     );
   }

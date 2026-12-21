@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../state/task_store.dart';
 import '../theme/app_theme.dart';
 import '../widgets/add_task_sheet.dart';
+import '../widgets/voice_capture_sheet.dart';
 import 'calendar_screen.dart';
 import 'home_screen.dart';
 import 'insights_screen.dart';
@@ -57,8 +58,57 @@ class AppShell extends StatefulWidget {
   State<AppShell> createState() => _AppShellState();
 }
 
-class _AppShellState extends State<AppShell> {
+class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   int _selectedIndex = 0;
+  bool _voiceAvailable = false;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final warning = widget.store.loadWarning;
+      if (warning != null) {
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+          SnackBar(
+            content: Text(warning),
+            behavior: SnackBarBehavior.floating,
+            duration: const Duration(seconds: 6),
+          ),
+        );
+        widget.store.clearLoadWarning();
+      }
+      widget.store.ensureNotificationPermissionPrompted();
+      _checkVoiceAvailability();
+      if (widget.store.syncService.isConfigured) {
+        widget.store.syncNow();
+      }
+    });
+  }
+
+  Future<void> _checkVoiceAvailability() async {
+    final available = await VoiceInputService.instance.checkAvailability();
+    if (mounted && available != _voiceAvailable) {
+      setState(() => _voiceAvailable = available);
+    }
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      widget.store.refreshNotifications();
+      if (widget.store.syncService.isConfigured) {
+        widget.store.syncNow();
+      }
+    }
+  }
 
   Widget _buildScreen() {
     switch (_selectedIndex) {
@@ -89,6 +139,7 @@ class _AppShellState extends State<AppShell> {
           return _DesktopLayout(
             store: widget.store,
             selectedIndex: _selectedIndex,
+            voiceAvailable: _voiceAvailable,
             onSelect: (i) => setState(() => _selectedIndex = i),
             screen: _buildScreen(),
           );
@@ -97,6 +148,7 @@ class _AppShellState extends State<AppShell> {
         return _MobileLayout(
           store: widget.store,
           selectedIndex: _selectedIndex,
+          voiceAvailable: _voiceAvailable,
           onSelect: (i) => setState(() => _selectedIndex = i),
           screen: _buildScreen(),
         );
@@ -111,77 +163,111 @@ class _MobileLayout extends StatelessWidget {
   const _MobileLayout({
     required this.store,
     required this.selectedIndex,
+    required this.voiceAvailable,
     required this.onSelect,
     required this.screen,
   });
 
   final TaskStore store;
   final int selectedIndex;
+  final bool voiceAvailable;
   final ValueChanged<int> onSelect;
   final Widget screen;
 
   @override
   Widget build(BuildContext context) {
-    final border = context.clrBorder;
     final surface = context.clrSurface;
-
     return Scaffold(
-      appBar: AppBar(
-        title: Row(
-          children: [
-            ClipOval(
-              child: Image.asset(
-                'assets/images/app_logo.jpg',
-                width: 28,
-                height: 28,
-                fit: BoxFit.cover,
+      appBar: null,
+      body: screen,
+      floatingActionButton: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (voiceAvailable) ...[
+            Container(
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(14),
+                boxShadow: [
+                  BoxShadow(
+                    color: Colors.black
+                        .withValues(alpha: context.isDark ? 0.28 : 0.09),
+                    blurRadius: 10,
+                    offset: const Offset(0, 4),
+                  ),
+                ],
+              ),
+              child: FloatingActionButton.small(
+                heroTag: 'voice_fab',
+                onPressed: () =>
+                    showVoiceTaskCapture(context: context, store: store),
+                backgroundColor: context.clrSurface,
+                foregroundColor: context.clrPrimary,
+                elevation: 0,
+                tooltip: 'Add task by voice',
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(14),
+                  side: BorderSide(color: context.clrPrimaryBorder),
+                ),
+                child: const Icon(Icons.mic_rounded, size: 21),
               ),
             ),
-            const SizedBox(width: 10),
-            Text(
-              'DPS TODO',
-              style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                    fontWeight: FontWeight.w700,
-                    letterSpacing: -0.3,
-                  ),
-            ),
+            const SizedBox(height: 10),
           ],
-        ),
-        bottom: PreferredSize(
-          preferredSize: const Size.fromHeight(1),
-          child: Divider(height: 1, color: border),
-        ),
-      ),
-      body: screen,
-      floatingActionButton: FloatingActionButton(
-        onPressed: () => showTaskEditor(context: context, store: store),
-        backgroundColor: context.clrPrimary,
-        foregroundColor: Colors.white,
-        elevation: 2,
-        tooltip: 'Add task',
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(16),
-        ),
-        child: const Icon(Icons.add_rounded, size: 26),
+          Container(
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(16),
+              boxShadow: [
+                BoxShadow(
+                  color: AppColors.primary.withValues(alpha: 0.28),
+                  blurRadius: 14,
+                  offset: const Offset(0, 6),
+                ),
+              ],
+            ),
+            child: FloatingActionButton(
+              heroTag: 'add_fab',
+              onPressed: () => showTaskEditor(context: context, store: store),
+              backgroundColor: context.clrPrimary,
+              foregroundColor: Colors.white,
+              elevation: 0,
+              highlightElevation: 2,
+              tooltip: 'Add task',
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(16),
+              ),
+              child: const Icon(Icons.add_rounded, size: 28),
+            ),
+          ),
+        ],
       ),
       floatingActionButtonLocation: FloatingActionButtonLocation.endFloat,
       bottomNavigationBar: Container(
         decoration: BoxDecoration(
           color: surface,
-          border: Border(top: BorderSide(color: border)),
+          borderRadius: const BorderRadius.vertical(top: Radius.circular(22)),
+          boxShadow: [
+            BoxShadow(
+              color: Colors.black.withValues(alpha: context.isDark ? 0.30 : 0.06),
+              blurRadius: 16,
+              offset: const Offset(0, -4),
+            ),
+          ],
         ),
-        child: NavigationBar(
-          selectedIndex: selectedIndex,
-          onDestinationSelected: onSelect,
-          destinations: _navItems
-              .map(
-                (item) => NavigationDestination(
-                  icon: Icon(item.icon),
-                  selectedIcon: Icon(item.selectedIcon),
-                  label: item.label,
-                ),
-              )
-              .toList(),
+        child: ClipRRect(
+          borderRadius: const BorderRadius.vertical(top: Radius.circular(22)),
+          child: NavigationBar(
+            selectedIndex: selectedIndex,
+            onDestinationSelected: onSelect,
+            destinations: _navItems
+                .map(
+                  (item) => NavigationDestination(
+                    icon: Icon(item.icon),
+                    selectedIcon: Icon(item.selectedIcon),
+                    label: item.label,
+                  ),
+                )
+                .toList(),
+          ),
         ),
       ),
     );
@@ -194,12 +280,14 @@ class _DesktopLayout extends StatelessWidget {
   const _DesktopLayout({
     required this.store,
     required this.selectedIndex,
+    required this.voiceAvailable,
     required this.onSelect,
     required this.screen,
   });
 
   final TaskStore store;
   final int selectedIndex;
+  final bool voiceAvailable;
   final ValueChanged<int> onSelect;
   final Widget screen;
 
@@ -210,8 +298,11 @@ class _DesktopLayout extends StatelessWidget {
         children: [
           _DesktopSidebar(
             selectedIndex: selectedIndex,
+            voiceAvailable: voiceAvailable,
             onSelect: onSelect,
             onAddTask: () => showTaskEditor(context: context, store: store),
+            onVoiceTask: () =>
+                showVoiceTaskCapture(context: context, store: store),
           ),
           Expanded(
             child: Align(
@@ -231,13 +322,17 @@ class _DesktopLayout extends StatelessWidget {
 class _DesktopSidebar extends StatelessWidget {
   const _DesktopSidebar({
     required this.selectedIndex,
+    required this.voiceAvailable,
     required this.onSelect,
     required this.onAddTask,
+    required this.onVoiceTask,
   });
 
   final int selectedIndex;
+  final bool voiceAvailable;
   final ValueChanged<int> onSelect;
   final VoidCallback onAddTask;
+  final VoidCallback onVoiceTask;
 
   @override
   Widget build(BuildContext context) {
@@ -289,6 +384,21 @@ class _DesktopSidebar extends StatelessWidget {
                 icon: const Icon(Icons.add_rounded, size: 18),
                 label: const Text('New Task'),
               ),
+              if (voiceAvailable) ...[
+                const SizedBox(height: 8),
+                OutlinedButton.icon(
+                  onPressed: onVoiceTask,
+                  icon: Icon(
+                    Icons.mic_rounded,
+                    size: 18,
+                    color: primary,
+                  ),
+                  label: Text(
+                    'Voice Task',
+                    style: TextStyle(color: primary),
+                  ),
+                ),
+              ],
               const SizedBox(height: 24),
               ...List.generate(_navItems.length, (i) {
                 final item = _navItems[i];

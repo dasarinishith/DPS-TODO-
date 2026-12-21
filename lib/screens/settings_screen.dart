@@ -1,7 +1,9 @@
-﻿import 'package:flutter/material.dart';
+import 'package:flutter/material.dart';
+import 'package:intl/intl.dart';
 
 import '../models/task.dart';
 import '../services/excel_service.dart';
+import '../services/sync_service.dart';
 import '../state/task_store.dart';
 import '../theme/app_theme.dart';
 
@@ -33,16 +35,41 @@ class _SettingsScreenState extends State<SettingsScreen> {
     if (_busy) return;
     setState(() => _busy = true);
     try {
-      final imported = await ExcelService.importTasks(widget.store.now);
-      if (imported == null) return;
-      if (imported.isEmpty) {
+      final result = await ExcelService.importTasks(widget.store.now);
+      if (result == null) return;
+      if (result.tasks.isEmpty && result.skippedRows.isEmpty) {
         _showSnack('No tasks found in the Excel file');
         return;
       }
-      await widget.store.importTasks(imported);
+      final summary = await widget.store.importTasks(result.tasks);
+      final parts = <String>[];
+      if (summary.added > 0) {
+        parts.add(
+          'Added ${summary.added} '
+          '${summary.added == 1 ? 'task' : 'tasks'}',
+        );
+      }
+      if (summary.updated > 0) {
+        parts.add(
+          'Updated ${summary.updated} '
+          '${summary.updated == 1 ? 'task' : 'tasks'}',
+        );
+      }
+      if (result.skippedRows.isNotEmpty) {
+        final skippedCount = result.skippedRows.length;
+        final preview = result.skippedRows
+            .take(2)
+            .map((r) => 'row ${r.rowNumber}: ${r.reason}')
+            .join('; ');
+        parts.add(
+          'Skipped $skippedCount '
+          '${skippedCount == 1 ? 'row' : 'rows'} ($preview)',
+        );
+      }
       _showSnack(
-        'Imported ${imported.length} '
-        '${imported.length == 1 ? 'task' : 'tasks'} from Excel',
+        parts.isEmpty
+            ? 'No tasks found in the Excel file'
+            : parts.join(' · '),
       );
     } catch (e) {
       _showSnack('Import failed: $e');
@@ -54,7 +81,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
   Future<void> _confirmClearCompleted() async {
     final confirmed = await _showConfirm(
       title: 'Clear completed tasks?',
-      message: 'All completed tasks will be permanently removed from this device.',
+      message:
+          'All completed tasks will be permanently removed from this device.',
       action: 'Clear',
     );
     if (confirmed == true) {
@@ -96,13 +124,65 @@ class _SettingsScreenState extends State<SettingsScreen> {
           FilledButton(
             onPressed: () => Navigator.of(ctx).pop(true),
             style: destructive
-                ? FilledButton.styleFrom(
-                    backgroundColor: context.clrDanger,
-                  )
+                ? FilledButton.styleFrom(backgroundColor: context.clrDanger)
                 : null,
             child: Text(action),
           ),
         ],
+      ),
+    );
+  }
+
+  Future<T?> _showPicker<T>({
+    required String title,
+    required List<T> items,
+    required T selected,
+    required String Function(T) labelOf,
+  }) {
+    return showModalBottomSheet<T>(
+      context: context,
+      backgroundColor: context.clrSurface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+      ),
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(8, 12, 8, 12),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+                child: Text(
+                  title,
+                  style: Theme.of(ctx).textTheme.titleMedium?.copyWith(
+                        fontWeight: FontWeight.w700,
+                      ),
+                ),
+              ),
+              ...items.map((item) {
+                final active = item == selected;
+                return ListTile(
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  title: Text(
+                    labelOf(item),
+                    style: TextStyle(
+                      fontWeight: active ? FontWeight.w700 : FontWeight.w500,
+                      color: active ? ctx.clrPrimary : ctx.clrTextPrimary,
+                    ),
+                  ),
+                  trailing: active
+                      ? Icon(Icons.check_rounded, color: ctx.clrPrimary)
+                      : null,
+                  onTap: () => Navigator.of(ctx).pop(item),
+                );
+              }),
+            ],
+          ),
+        ),
       ),
     );
   }
@@ -118,8 +198,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   Future<void> _editName() async {
-    final controller =
-        TextEditingController(text: widget.store.userName);
+    final controller = TextEditingController(text: widget.store.userName);
     final result = await showDialog<String>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -139,8 +218,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             child: const Text('Cancel'),
           ),
           FilledButton(
-            onPressed: () =>
-                Navigator.of(ctx).pop(controller.text.trim()),
+            onPressed: () => Navigator.of(ctx).pop(controller.text.trim()),
             child: const Text('Save'),
           ),
         ],
@@ -152,330 +230,779 @@ class _SettingsScreenState extends State<SettingsScreen> {
     controller.dispose();
   }
 
+  Future<void> _editSyncUrl() async {
+    final controller = TextEditingController(
+      text: widget.store.syncService.webAppUrl,
+    );
+    final result = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Web App URL'),
+        content: TextField(
+          controller: controller,
+          autofocus: true,
+          keyboardType: TextInputType.url,
+          decoration: const InputDecoration(
+            labelText: 'Apps Script Web App URL',
+            hintText: 'https://script.google.com/macros/s/…/exec',
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(controller.text.trim()),
+            child: const Text('Save'),
+          ),
+        ],
+      ),
+    );
+    if (result != null) {
+      await widget.store.configureSync(url: result);
+      _showSnack(result.isEmpty ? 'Sync URL cleared' : 'Sync URL saved');
+    }
+    controller.dispose();
+  }
+
+  Future<void> _editSyncToken() async {
+    final controller = TextEditingController();
+    final result = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Sync token'),
+        content: TextField(
+          controller: controller,
+          autofocus: true,
+          obscureText: true,
+          decoration: const InputDecoration(
+            labelText: 'Secret token',
+            hintText: 'Matches SYNC_TOKEN in Script Properties',
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(controller.text.trim()),
+            child: const Text('Save'),
+          ),
+        ],
+      ),
+    );
+    if (result != null) {
+      await widget.store.configureSync(
+        url: widget.store.syncService.webAppUrl,
+        token: result,
+      );
+      _showSnack(
+        result.isEmpty
+            ? 'Sync token removed'
+            : 'Sync token saved securely',
+      );
+    }
+    controller.dispose();
+  }
+
+  Future<void> _testSyncConnection() async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    try {
+      final result = await widget.store.testSyncConnection();
+      _showSnack(
+        result.ok
+            ? 'Connection successful'
+            : (result.errorMessage ?? 'Connection failed'),
+      );
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _syncNow() async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    try {
+      final result = await widget.store.syncNow();
+      if (result.ok) {
+        _showSnack(
+          'Synced · pushed ${result.pushed}, pulled ${result.pulled}'
+          '${result.conflicts > 0 ? ', ${result.conflicts} resolved' : ''}',
+        );
+      } else {
+        _showSnack(result.errorMessage ?? 'Sync failed');
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  String _formatLastSynced(DateTime? dt) {
+    if (dt == null) return 'Never';
+    return DateFormat('MMM d, h:mm a').format(dt);
+  }
+
   @override
   Widget build(BuildContext context) {
     final store = widget.store;
+    final isDesktop =
+        MediaQuery.sizeOf(context).width >= AppTokens.desktopBreakpoint;
 
-    return ListView(
-      padding: const EdgeInsets.fromLTRB(
-        AppTokens.xl,
-        AppTokens.xl,
-        AppTokens.xl,
-        100,
-      ),
-      children: [
-        Text(
-          'Settings',
-          style: Theme.of(context).textTheme.headlineMedium,
+    return SafeArea(
+      bottom: false,
+      child: ListView(
+        padding: const EdgeInsets.fromLTRB(
+          AppTokens.xl,
+          AppTokens.sm,
+          AppTokens.xl,
+          116,
         ),
-        const SizedBox(height: 4),
-        Text(
-          'Preferences, notifications and data.',
-          style: Theme.of(context).textTheme.bodyMedium,
-        ),
-        const SizedBox(height: AppTokens.xl),
-
-        // â”€â”€ Appearance â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
-        const _SectionLabel('Appearance'),
-        const SizedBox(height: AppTokens.sm),
-        _Card(
-          children: [
-            ListTile(
-              title: const Text('Your name'),
-              subtitle: Text(
-                store.userName.isEmpty ? 'Not set' : store.userName,
-              ),
-              trailing: const Icon(Icons.chevron_right_rounded),
-              onTap: _editName,
-            ),
-            const _Divider(),
-            ListTile(
-              title: const Text('Theme'),
-              subtitle: Text(store.themePreference.label),
-              trailing: DropdownButton<ThemePreference>(
-                value: store.themePreference,
-                underline: const SizedBox.shrink(),
-                borderRadius: BorderRadius.circular(AppTokens.radiusMd),
-                items: ThemePreference.values
-                    .map(
-                      (p) => DropdownMenuItem(
-                        value: p,
-                        child: Text(p.label),
-                      ),
-                    )
-                    .toList(),
-                onChanged: (val) {
-                  if (val != null) store.setThemePreference(val);
-                },
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: AppTokens.xxl),
-
-        // â”€â”€ Notifications â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
-        const _SectionLabel('Notifications'),
-        const SizedBox(height: AppTokens.sm),
-        _Card(
-          children: [
-            SwitchListTile(
-              title: const Text('Task reminders'),
-              subtitle: const Text(
-                'Receive notifications when tasks are due',
-              ),
-              value: store.notificationsEnabled,
-              onChanged: store.setNotificationsEnabled,
-            ),
-            if (store.notificationsEnabled) ...[
-              const _Divider(),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    _DropdownRow<NotificationScope>(
-                      label: 'Remind for',
-                      value: store.notificationScope,
-                      items: NotificationScope.values,
-                      labelOf: (s) => s.label,
-                      onChanged: store.setNotificationScope,
+        children: [
+          // ── Brand row (mobile; desktop shows it in sidebar) ────────────
+          if (!isDesktop)
+            Padding(
+              padding: const EdgeInsets.only(top: 4, bottom: 18),
+              child: Row(
+                children: [
+                  ClipOval(
+                    child: Image.asset(
+                      'assets/images/app_logo.jpg',
+                      width: 34,
+                      height: 34,
+                      fit: BoxFit.cover,
                     ),
-                    if (store.notificationScope ==
-                        NotificationScope.allTasks) ...[
-                      const SizedBox(height: 10),
-                      _DropdownRow<TaskReminder>(
-                        label: 'Default reminder',
-                        value: store.defaultReminderTime,
-                        items: TaskReminder.values
-                            .where((r) => r != TaskReminder.none)
-                            .toList(),
-                        labelOf: (r) => r.label,
-                        onChanged: store.setDefaultReminderTime,
+                  ),
+                  const SizedBox(width: 10),
+                  Text(
+                    'DPS TODO',
+                    style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                          fontSize: 17,
+                          fontWeight: FontWeight.w800,
+                          letterSpacing: -0.3,
+                          color: context.clrTextPrimary,
+                        ),
+                  ),
+                ],
+              ),
+            )
+          else
+            const SizedBox(height: AppTokens.sm),
+
+          // ── Heading ────────────────────────────────────────────────────
+          Text(
+            'Settings',
+            style: Theme.of(context).textTheme.headlineMedium?.copyWith(
+                  fontSize: 30,
+                  fontWeight: FontWeight.w800,
+                  letterSpacing: -0.7,
+                  color: context.clrTextPrimary,
+                ),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            'Preferences, notifications and data.',
+            style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                  fontSize: 14.5,
+                  color: context.clrTextSecondary,
+                ),
+          ),
+          const SizedBox(height: AppTokens.lg),
+
+          // ── Profile card ───────────────────────────────────────────────
+          _SurfaceCard(
+            child: InkWell(
+              onTap: _editName,
+              borderRadius: BorderRadius.circular(20),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 18,
+                  vertical: 16,
+                ),
+                child: Row(
+                  children: [
+                    ClipOval(
+                      child: Image.asset(
+                        'assets/images/app_logo.jpg',
+                        width: 56,
+                        height: 56,
+                        fit: BoxFit.cover,
                       ),
-                    ],
+                    ),
+                    const SizedBox(width: 16),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            store.userName.isEmpty
+                                ? 'Your name'
+                                : store.userName,
+                            style: TextStyle(
+                              fontSize: 17,
+                              fontWeight: FontWeight.w700,
+                              color: context.clrTextPrimary,
+                            ),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            store.userName.isEmpty
+                                ? 'Tap to set up'
+                                : 'Tap to edit',
+                            style: TextStyle(
+                              fontSize: 13.5,
+                              color: context.clrTextSecondary,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    Icon(
+                      Icons.chevron_right_rounded,
+                      color: context.clrTextSecondary,
+                    ),
                   ],
                 ),
               ),
-              const _Divider(),
-              Padding(
-                padding: const EdgeInsets.all(AppTokens.md),
-                child: Container(
-                  padding: const EdgeInsets.all(AppTokens.md),
-                  decoration: BoxDecoration(
-                    color: context.clrPrimarySoft,
-                    borderRadius:
-                        BorderRadius.circular(AppTokens.radiusMd),
-                    border: Border.all(color: context.clrPrimaryBorder),
+            ),
+          ),
+          const SizedBox(height: AppTokens.xxl),
+
+          // ── Appearance ─────────────────────────────────────────────────
+          const _SectionHeading('Appearance'),
+          const SizedBox(height: AppTokens.sm + 2),
+          _SurfaceCard(
+            child: Padding(
+              padding: const EdgeInsets.symmetric(
+                horizontal: 14,
+                vertical: 12,
+              ),
+              child: Row(
+                children: [
+                  const _IconBadge(icon: Icons.palette_outlined),
+                  const SizedBox(width: 12),
+                  Text(
+                    'Theme',
+                    style: TextStyle(
+                      fontSize: 15.5,
+                      fontWeight: FontWeight.w700,
+                      color: context.clrTextPrimary,
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: _ThemeSegmentedControl(
+                      selected: store.themePreference,
+                      onChanged: store.setThemePreference,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: AppTokens.xxl),
+
+          // ── Notifications ──────────────────────────────────────────────
+          const _SectionHeading('Notifications'),
+          const SizedBox(height: AppTokens.sm + 2),
+          _SurfaceCard(
+            child: Column(
+              children: [
+                Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 12,
                   ),
                   child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Icon(
-                        Icons.info_outline_rounded,
-                        size: 16,
-                        color: context.clrPrimary,
+                      const _IconBadge(icon: Icons.notifications_none_rounded),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'Task reminders',
+                              style: TextStyle(
+                                fontSize: 15.5,
+                                fontWeight: FontWeight.w700,
+                                color: context.clrTextPrimary,
+                              ),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              store.notificationPermissionDenied
+                                  ? 'Permission denied — enable in device Settings'
+                                  : 'Get notified when tasks are due',
+                              style: TextStyle(
+                                fontSize: 12.5,
+                                color: store.notificationPermissionDenied
+                                    ? context.clrDanger
+                                    : context.clrTextSecondary,
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
                       const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          'If notifications don\'t appear, check that the app '
-                          'has notification permission in your device Settings.',
-                          style: TextStyle(
-                            fontSize: 12,
-                            color: context.clrPrimary,
-                            height: 1.4,
+                      _TealSwitch(
+                        value: store.notificationsEnabled,
+                        onChanged: store.setNotificationsEnabled,
+                      ),
+                    ],
+                  ),
+                ),
+                if (store.notificationPermissionDenied) ...[
+                  const _RowDivider(),
+                  Padding(
+                    padding: const EdgeInsets.all(14),
+                    child: Container(
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: context.clrDanger.withValues(alpha: 0.08),
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(
+                          color: context.clrDanger.withValues(alpha: 0.35),
+                        ),
+                      ),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Icon(
+                            Icons.notifications_off_outlined,
+                            size: 16,
+                            color: context.clrDanger,
                           ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              'Notification permission was denied. Enable it '
+                              'in your device Settings to receive reminders.',
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: context.clrDanger,
+                                height: 1.4,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+                if (store.notificationsEnabled) ...[
+                  const _RowDivider(),
+                  _SettingsValueRow(
+                    icon: Icons.calendar_today_outlined,
+                    title: 'Remind for',
+                    value: store.notificationScope.label,
+                    onTap: () async {
+                      final chosen = await _showPicker<NotificationScope>(
+                        title: 'Remind for',
+                        items: NotificationScope.values,
+                        selected: store.notificationScope,
+                        labelOf: (s) => s.label,
+                      );
+                      if (chosen != null) {
+                        await store.setNotificationScope(chosen);
+                      }
+                    },
+                  ),
+                  if (store.notificationScope ==
+                      NotificationScope.allTasks) ...[
+                    const _RowDivider(),
+                    _SettingsValueRow(
+                      icon: Icons.access_time_rounded,
+                      title: 'Default reminder',
+                      value: store.defaultReminderTime.label,
+                      onTap: () async {
+                        final chosen = await _showPicker<TaskReminder>(
+                          title: 'Default reminder',
+                          items: TaskReminder.values
+                              .where((r) => r != TaskReminder.none)
+                              .toList(),
+                          selected: store.defaultReminderTime,
+                          labelOf: (r) => r.label,
+                        );
+                        if (chosen != null) {
+                          await store.setDefaultReminderTime(chosen);
+                        }
+                      },
+                    ),
+                  ],
+                ],
+              ],
+            ),
+          ),
+          const SizedBox(height: 12),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 4),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Icon(
+                  Icons.info_outline_rounded,
+                  size: 18,
+                  color: context.clrTextSecondary,
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    'Not getting notifications? Check permission in device Settings.',
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      color: context.clrTextSecondary,
+                      height: 1.35,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: AppTokens.xxl),
+
+          // ── Task defaults ──────────────────────────────────────────────
+          const _SectionHeading('Task Defaults'),
+          const SizedBox(height: AppTokens.sm + 2),
+          _SurfaceCard(
+            child: Column(
+              children: [
+                _SettingsValueRow(
+                  icon: Icons.label_outline_rounded,
+                  title: 'Default category',
+                  value: store.defaultCategory.label,
+                  onTap: () async {
+                    final chosen = await _showPicker<TaskCategory>(
+                      title: 'Default category',
+                      items: TaskCategory.values,
+                      selected: store.defaultCategory,
+                      labelOf: (c) => c.label,
+                    );
+                    if (chosen != null) {
+                      await store.setDefaultCategory(chosen);
+                    }
+                  },
+                ),
+                const _RowDivider(),
+                _SettingsValueRow(
+                  icon: Icons.flag_outlined,
+                  title: 'Default priority',
+                  value: store.defaultPriority.label,
+                  onTap: () async {
+                    final chosen = await _showPicker<TaskPriority>(
+                      title: 'Default priority',
+                      items: TaskPriority.values,
+                      selected: store.defaultPriority,
+                      labelOf: (p) => p.label,
+                    );
+                    if (chosen != null) {
+                      await store.setDefaultPriority(chosen);
+                    }
+                  },
+                ),
+                const _RowDivider(),
+                Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 12,
+                  ),
+                  child: Row(
+                    children: [
+                      const _IconBadge(icon: Icons.visibility_outlined),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'Show completed on Home',
+                              style: TextStyle(
+                                fontSize: 15,
+                                fontWeight: FontWeight.w600,
+                                color: context.clrTextPrimary,
+                              ),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              "Keep finished tasks below today's list",
+                              style: TextStyle(
+                                fontSize: 12.5,
+                                color: context.clrTextSecondary,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      _TealSwitch(
+                        value: store.showCompletedOnHome,
+                        onChanged: store.setShowCompletedOnHome,
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: AppTokens.xxl),
+
+          // ── Google Sheets Sync ─────────────────────────────────────────
+          const _SectionHeading('Google Sheets Sync'),
+          const SizedBox(height: AppTokens.sm + 2),
+          _SurfaceCard(
+            child: Column(
+              children: [
+                _SettingsValueRow(
+                  icon: Icons.link_rounded,
+                  title: 'Web app URL',
+                  value: store.syncService.webAppUrl.isEmpty
+                      ? 'Not set'
+                      : 'Configured',
+                  onTap: _editSyncUrl,
+                ),
+                const _RowDivider(),
+                _SettingsValueRow(
+                  icon: Icons.key_rounded,
+                  title: 'Sync token',
+                  value: store.syncService.hasToken ? '••••••' : 'Not set',
+                  onTap: _editSyncToken,
+                ),
+                const _RowDivider(),
+                Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 12,
+                  ),
+                  child: Row(
+                    children: [
+                      _IconBadge(
+                        icon: store.syncService.status == SyncStatus.error ||
+                                store.syncService.status == SyncStatus.offline
+                            ? Icons.cloud_off_outlined
+                            : Icons.cloud_done_outlined,
+                        color: store.syncService.status == SyncStatus.error
+                            ? context.clrDanger
+                            : (store.syncService.status == SyncStatus.offline
+                                ? AppColors.warning
+                                : context.clrPrimary),
+                        backgroundColor:
+                            store.syncService.status == SyncStatus.error
+                                ? context.clrDangerSoft
+                                : (store.syncService.status ==
+                                        SyncStatus.offline
+                                    ? AppColors.warningSoft
+                                    : context.clrPrimarySoft),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              store.syncService.status.label,
+                              style: TextStyle(
+                                fontSize: 15,
+                                fontWeight: FontWeight.w600,
+                                color: context.clrTextPrimary,
+                              ),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              'Last synced: '
+                              '${_formatLastSynced(store.syncService.lastSyncedAt)}'
+                              '${store.syncService.pendingCount > 0 ? ' · ${store.syncService.pendingCount} pending' : ''}',
+                              style: TextStyle(
+                                fontSize: 12.5,
+                                color: context.clrTextSecondary,
+                              ),
+                            ),
+                            if (store.syncService.lastError != null) ...[
+                              const SizedBox(height: 3),
+                              Text(
+                                store.syncService.lastError!,
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  color: context.clrDanger,
+                                ),
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ],
+                          ],
                         ),
                       ),
                     ],
                   ),
                 ),
-              ),
-            ],
-          ],
-        ),
-        const SizedBox(height: AppTokens.xxl),
-
-        // â”€â”€ Task defaults â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
-        const _SectionLabel('Task Defaults'),
-        const SizedBox(height: AppTokens.sm),
-        _Card(
-          children: [
-            ListTile(
-              title: const Text('Default category'),
-              trailing: DropdownButton<TaskCategory>(
-                value: store.defaultCategory,
-                underline: const SizedBox.shrink(),
-                borderRadius: BorderRadius.circular(AppTokens.radiusMd),
-                items: TaskCategory.values
-                    .map(
-                      (c) => DropdownMenuItem(
-                        value: c,
-                        child: Text(c.label),
+                const _RowDivider(),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(14, 10, 14, 12),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: OutlinedButton(
+                          onPressed: _busy ? null : _testSyncConnection,
+                          style: OutlinedButton.styleFrom(
+                            minimumSize: const Size(0, 40),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(11),
+                            ),
+                          ),
+                          child: const Text('Test connection'),
+                        ),
                       ),
-                    )
-                    .toList(),
-                onChanged: (val) {
-                  if (val != null) store.setDefaultCategory(val);
-                },
-              ),
-            ),
-            const _Divider(),
-            ListTile(
-              title: const Text('Default priority'),
-              trailing: DropdownButton<TaskPriority>(
-                value: store.defaultPriority,
-                underline: const SizedBox.shrink(),
-                borderRadius: BorderRadius.circular(AppTokens.radiusMd),
-                items: TaskPriority.values
-                    .map(
-                      (p) => DropdownMenuItem(
-                        value: p,
-                        child: Text(p.label),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: FilledButton.icon(
+                          onPressed: _busy || store.syncService.isSyncing
+                              ? null
+                              : _syncNow,
+                          style: FilledButton.styleFrom(
+                            backgroundColor: context.clrPrimary,
+                            foregroundColor: Colors.white,
+                            minimumSize: const Size(0, 40),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(11),
+                            ),
+                          ),
+                          icon: store.syncService.isSyncing
+                              ? const SizedBox(
+                                  width: 16,
+                                  height: 16,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                    color: Colors.white,
+                                  ),
+                                )
+                              : const Icon(Icons.sync_rounded, size: 18),
+                          label: const Text('Sync now'),
+                        ),
                       ),
-                    )
-                    .toList(),
-                onChanged: (val) {
-                  if (val != null) store.setDefaultPriority(val);
-                },
-              ),
-            ),
-            const _Divider(),
-            SwitchListTile(
-              title: const Text('Show completed tasks on Home'),
-              subtitle: const Text(
-                'Keep finished tasks visible below today\'s list',
-              ),
-              value: store.showCompletedOnHome,
-              onChanged: store.setShowCompletedOnHome,
-            ),
-          ],
-        ),
-        const SizedBox(height: AppTokens.xxl),
-
-        // â”€â”€ Data management â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
-        const _SectionLabel('Data Management'),
-        const SizedBox(height: AppTokens.sm),
-        _Card(
-          children: [
-            ListTile(
-              leading: Icon(
-                Icons.file_download_outlined,
-                color: context.clrPrimary,
-              ),
-              title: const Text('Export tasks to Excel'),
-              subtitle: Text(
-                'Save or share ${store.tasks.length} '
-                '${store.tasks.length == 1 ? 'task' : 'tasks'} as .xlsx',
-              ),
-              trailing: _busy
-                  ? SizedBox(
-                      width: 20,
-                      height: 20,
-                      child: CircularProgressIndicator(
-                        strokeWidth: 2,
-                        color: context.clrPrimary,
-                      ),
-                    )
-                  : const Icon(Icons.chevron_right_rounded),
-              onTap: _busy ? null : _exportExcel,
-            ),
-            const _Divider(),
-            ListTile(
-              leading: Icon(
-                Icons.file_upload_outlined,
-                color: context.clrPrimary,
-              ),
-              title: const Text('Import tasks from Excel'),
-              subtitle: const Text('Load tasks from an .xlsx spreadsheet'),
-              trailing: const Icon(Icons.chevron_right_rounded),
-              onTap: _busy ? null : _importExcel,
-            ),
-            const _Divider(),
-            ListTile(
-              leading: Icon(
-                Icons.check_circle_outline_rounded,
-                color: context.clrSuccess,
-              ),
-              title: const Text('Clear completed tasks'),
-              subtitle: const Text(
-                'Remove all finished tasks from this device',
-              ),
-              trailing: const Icon(Icons.chevron_right_rounded),
-              onTap: _confirmClearCompleted,
-            ),
-            const _Divider(),
-            ListTile(
-              leading: Icon(
-                Icons.delete_outline_rounded,
-                color: context.clrDanger,
-              ),
-              title: Text(
-                'Clear all tasks',
-                style: TextStyle(color: context.clrDanger),
-              ),
-              subtitle: const Text('Permanently delete all stored tasks'),
-              trailing: Icon(
-                Icons.chevron_right_rounded,
-                color: context.clrDanger,
-              ),
-              onTap: _confirmClearAll,
-            ),
-          ],
-        ),
-        const SizedBox(height: AppTokens.xxl),
-
-        // â”€â”€ About â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
-        Container(
-          padding: const EdgeInsets.all(AppTokens.lg),
-          decoration: BoxDecoration(
-            color: context.clrSurface,
-            borderRadius: BorderRadius.circular(AppTokens.radiusLg),
-            border: Border.all(color: context.clrBorder),
-          ),
-          child: Row(
-            children: [
-              ClipOval(
-                child: Image.asset(
-                  'assets/images/app_logo.jpg',
-                  width: 40,
-                  height: 40,
-                  fit: BoxFit.cover,
+                    ],
+                  ),
                 ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      'DPS TODO',
-                      style: Theme.of(context).textTheme.titleMedium,
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      'Saved locally Â· No login required',
-                      style: Theme.of(context).textTheme.bodySmall,
-                    ),
-                  ],
-                ),
-              ),
-              Text(
-                'v1.1.0',
-                style: Theme.of(context).textTheme.bodySmall,
-              ),
-            ],
+              ],
+            ),
           ),
-        ),
-      ],
+          const SizedBox(height: AppTokens.xxl),
+
+          // ── Data Management ────────────────────────────────────────────
+          const _SectionHeading('Data Management'),
+          const SizedBox(height: AppTokens.sm + 2),
+          _SurfaceCard(
+            child: Column(
+              children: [
+                _SettingsActionRow(
+                  icon: Icons.file_download_outlined,
+                  title: 'Export tasks to Excel',
+                  subtitle:
+                      'Save or share ${store.tasks.length} '
+                      '${store.tasks.length == 1 ? 'task' : 'tasks'} as .xlsx',
+                  trailing: _busy
+                      ? SizedBox(
+                          width: 20,
+                          height: 20,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: context.clrPrimary,
+                          ),
+                        )
+                      : null,
+                  onTap: _busy ? null : _exportExcel,
+                ),
+                const _RowDivider(),
+                _SettingsActionRow(
+                  icon: Icons.file_upload_outlined,
+                  title: 'Import tasks from Excel',
+                  subtitle: 'Load tasks from an .xlsx spreadsheet',
+                  onTap: _busy ? null : _importExcel,
+                ),
+                const _RowDivider(),
+                _SettingsActionRow(
+                  icon: Icons.check_circle_outline_rounded,
+                  iconColor: context.clrSuccess,
+                  iconBg: context.clrSuccessSoft,
+                  title: 'Clear completed tasks',
+                  subtitle: 'Remove all finished tasks from this device',
+                  onTap: _confirmClearCompleted,
+                ),
+                const _RowDivider(),
+                _SettingsActionRow(
+                  icon: Icons.delete_outline_rounded,
+                  iconColor: context.clrDanger,
+                  iconBg: context.clrDangerSoft,
+                  title: 'Clear all tasks',
+                  titleColor: context.clrDanger,
+                  subtitle: 'Permanently delete all stored tasks',
+                  onTap: _confirmClearAll,
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: AppTokens.xxl),
+
+          // ── About card ─────────────────────────────────────────────────
+          _SurfaceCard(
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Row(
+                children: [
+                  ClipOval(
+                    child: Image.asset(
+                      'assets/images/app_logo.jpg',
+                      width: 40,
+                      height: 40,
+                      fit: BoxFit.cover,
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'DPS TODO',
+                          style: TextStyle(
+                            fontSize: 15,
+                            fontWeight: FontWeight.w700,
+                            color: context.clrTextPrimary,
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          'Saved locally · No login required',
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            color: context.clrTextSecondary,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  Text(
+                    'v1.1.0',
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w500,
+                      color: context.clrTextMuted,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
     );
   }
 }
 
-// â”€â”€ Shared widgets â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// ── Shared Settings UI helpers ────────────────────────────────────────────
 
-class _SectionLabel extends StatelessWidget {
-  const _SectionLabel(this.text);
+class _SectionHeading extends StatelessWidget {
+  const _SectionHeading(this.text);
   final String text;
 
   @override
@@ -483,73 +1010,293 @@ class _SectionLabel extends StatelessWidget {
     return Text(
       text,
       style: TextStyle(
-        fontSize: 12,
-        fontWeight: FontWeight.w600,
-        color: context.clrTextMuted,
-        letterSpacing: 0.5,
+        fontSize: 17.5,
+        fontWeight: FontWeight.w800,
+        letterSpacing: -0.3,
+        color: context.clrTextPrimary,
       ),
     );
   }
 }
 
-class _Card extends StatelessWidget {
-  const _Card({required this.children});
-  final List<Widget> children;
+class _SurfaceCard extends StatelessWidget {
+  const _SurfaceCard({required this.child});
+  final Widget child;
 
   @override
   Widget build(BuildContext context) {
-    return Material(
-      color: context.clrSurface,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(AppTokens.radiusLg),
-        side: BorderSide(color: context.clrBorder),
+    return Container(
+      decoration: BoxDecoration(
+        color: context.clrSurface,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: context.clrBorder.withValues(alpha: 0.7)),
+        boxShadow: [
+          BoxShadow(
+            color:
+                Colors.black.withValues(alpha: context.isDark ? 0.25 : 0.045),
+            blurRadius: 14,
+            offset: const Offset(0, 4),
+          ),
+        ],
       ),
-      clipBehavior: Clip.antiAlias,
-      child: Column(children: children),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(20),
+        child: Material(
+          color: Colors.transparent,
+          child: child,
+        ),
+      ),
     );
   }
 }
 
-class _Divider extends StatelessWidget {
-  const _Divider();
+class _IconBadge extends StatelessWidget {
+  const _IconBadge({
+    required this.icon,
+    this.color,
+    this.backgroundColor,
+  });
+
+  final IconData icon;
+  final Color? color;
+  final Color? backgroundColor;
+
   @override
   Widget build(BuildContext context) {
-    return Divider(height: 1, color: context.clrBorder);
+    return Container(
+      width: 38,
+      height: 38,
+      decoration: BoxDecoration(
+        color: backgroundColor ?? context.clrPrimarySoft,
+        borderRadius: BorderRadius.circular(11),
+      ),
+      child: Icon(
+        icon,
+        size: 20,
+        color: color ?? context.clrPrimary,
+      ),
+    );
   }
 }
 
-class _DropdownRow<T> extends StatelessWidget {
-  const _DropdownRow({
-    required this.label,
-    required this.value,
-    required this.items,
-    required this.labelOf,
+class _RowDivider extends StatelessWidget {
+  const _RowDivider();
+
+  @override
+  Widget build(BuildContext context) {
+    return Divider(
+      height: 1,
+      indent: 14,
+      endIndent: 14,
+      color: context.clrBorder,
+    );
+  }
+}
+
+class _ThemeSegmentedControl extends StatelessWidget {
+  const _ThemeSegmentedControl({
+    required this.selected,
     required this.onChanged,
   });
 
-  final String label;
-  final T value;
-  final List<T> items;
-  final String Function(T) labelOf;
-  final void Function(T) onChanged;
+  final ThemePreference selected;
+  final ValueChanged<ThemePreference> onChanged;
+
+  String _shortLabel(ThemePreference p) {
+    switch (p) {
+      case ThemePreference.system:
+        return 'System';
+      case ThemePreference.light:
+        return 'Light';
+      case ThemePreference.dark:
+        return 'Dark';
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
-    return DropdownButtonFormField<T>(
-      initialValue: value,
-      isExpanded: true,
-      decoration: InputDecoration(labelText: label),
-      items: items
-          .map(
-            (item) => DropdownMenuItem<T>(
-              value: item,
-              child: Text(labelOf(item)),
+    return Container(
+      padding: const EdgeInsets.all(3),
+      decoration: BoxDecoration(
+        color: context.clrSurfaceSubtle,
+        borderRadius: BorderRadius.circular(11),
+      ),
+      child: Row(
+        children: ThemePreference.values.map((p) {
+          final active = p == selected;
+          return Expanded(
+            child: GestureDetector(
+              onTap: () => onChanged(p),
+              child: AnimatedContainer(
+                duration: AppTokens.fast,
+                padding: const EdgeInsets.symmetric(vertical: 7),
+                decoration: BoxDecoration(
+                  color: active ? context.clrPrimary : Colors.transparent,
+                  borderRadius: BorderRadius.circular(9),
+                ),
+                child: Text(
+                  _shortLabel(p),
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: active ? FontWeight.w700 : FontWeight.w500,
+                    color: active ? Colors.white : context.clrTextPrimary,
+                  ),
+                ),
+              ),
             ),
-          )
-          .toList(),
-      onChanged: (val) {
-        if (val != null) onChanged(val);
-      },
+          );
+        }).toList(),
+      ),
+    );
+  }
+}
+
+class _TealSwitch extends StatelessWidget {
+  const _TealSwitch({
+    required this.value,
+    required this.onChanged,
+  });
+
+  final bool value;
+  final ValueChanged<bool> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    return Switch(
+      value: value,
+      onChanged: onChanged,
+      activeThumbColor: Colors.white,
+      activeTrackColor: context.clrPrimary,
+      inactiveThumbColor: Colors.white,
+      inactiveTrackColor: context.clrTextMuted.withValues(alpha: 0.45),
+      trackOutlineColor: WidgetStateProperty.all(Colors.transparent),
+    );
+  }
+}
+
+class _SettingsValueRow extends StatelessWidget {
+  const _SettingsValueRow({
+    required this.icon,
+    required this.title,
+    required this.value,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final String title;
+  final String value;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+        child: Row(
+          children: [
+            _IconBadge(icon: icon),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Text(
+                title,
+                style: TextStyle(
+                  fontSize: 15,
+                  fontWeight: FontWeight.w600,
+                  color: context.clrTextPrimary,
+                ),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Text(
+              value,
+              style: TextStyle(
+                fontSize: 13.5,
+                color: context.clrTextSecondary,
+              ),
+            ),
+            const SizedBox(width: 4),
+            Icon(
+              Icons.chevron_right_rounded,
+              size: 20,
+              color: context.clrTextSecondary,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _SettingsActionRow extends StatelessWidget {
+  const _SettingsActionRow({
+    required this.icon,
+    required this.title,
+    required this.subtitle,
+    this.iconColor,
+    this.iconBg,
+    this.titleColor,
+    this.trailing,
+    this.onTap,
+  });
+
+  final IconData icon;
+  final String title;
+  final String subtitle;
+  final Color? iconColor;
+  final Color? iconBg;
+  final Color? titleColor;
+  final Widget? trailing;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+        child: Row(
+          children: [
+            _IconBadge(
+              icon: icon,
+              color: iconColor,
+              backgroundColor: iconBg,
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    title,
+                    style: TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w600,
+                      color: titleColor ?? context.clrTextPrimary,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    subtitle,
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      color: context.clrTextSecondary,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 8),
+            trailing ??
+                Icon(
+                  Icons.chevron_right_rounded,
+                  size: 20,
+                  color: titleColor ?? context.clrTextSecondary,
+                ),
+          ],
+        ),
+      ),
     );
   }
 }

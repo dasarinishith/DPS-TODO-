@@ -1,17 +1,40 @@
-# dps_todo
+# DPS TODO
 
-A new Flutter project.
+A local-first Flutter task manager with priorities, categories, carry-forward prompts for overdue tasks, recurring schedules, local reminder notifications, and Excel (`.xlsx`) import/export. All data is stored on-device with no login required.
+
+## Supported Platforms
+
+- Android
+- iOS
+- macOS
+- Web
+
+> Windows notification plugin wiring is disabled in the local `third_party/flutter_local_notifications` override.
 
 ## Getting Started
 
-This project is a starting point for a Flutter application.
+Install dependencies:
 
-A few resources to get you started if this is your first Flutter project:
+```bash
+flutter pub get
+```
 
-- [Learn Flutter](https://docs.flutter.dev/get-started/learn-flutter)
-- [Write your first Flutter app](https://docs.flutter.dev/get-started/codelab)
-- [Flutter learning resources](https://docs.flutter.dev/reference/learning-resources)
+Run the app on a connected device or emulator:
 
-For help getting started with Flutter development, view the
-[online documentation](https://docs.flutter.dev/), which offers tutorials,
-samples, guidance on mobile development, and a full API reference.
+```bash
+flutter run
+```
+
+## Checks & Tests
+
+Run static analysis:
+
+```bash
+flutter analyze
+```
+
+Run the test suite:
+
+```bash
+flutter test
+```

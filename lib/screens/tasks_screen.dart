@@ -1,11 +1,13 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
+import 'package:intl/intl.dart';
 
 import '../models/task.dart';
 import '../state/task_store.dart';
 import '../theme/app_theme.dart';
 import '../widgets/add_task_sheet.dart';
 import '../widgets/reschedule_sheet.dart';
-import '../widgets/task_row.dart';
 
 enum _TaskFilter {
   all('All'),
@@ -33,6 +35,28 @@ class _TasksScreenState extends State<TasksScreen> {
   String _query = '';
   bool _showCompleted = false;
 
+  int _countFor(_TaskFilter filter, List<TodoTask> all, DateTime now) {
+    final today = dateOnly(now);
+    switch (filter) {
+      case _TaskFilter.all:
+        return all.length;
+      case _TaskFilter.today:
+        return all.where((t) => !t.isCompleted && t.isDueToday(now)).length;
+      case _TaskFilter.upcoming:
+        return all
+            .where((t) => !t.isCompleted && dateOnly(t.dueDate).isAfter(today))
+            .length;
+      case _TaskFilter.overdue:
+        return all.where((t) => t.isOverdue(now)).length;
+      case _TaskFilter.high:
+        return all.where((t) => t.priority == TaskPriority.high).length;
+      case _TaskFilter.personal:
+        return all.where((t) => t.category == TaskCategory.personal).length;
+      case _TaskFilter.business:
+        return all.where((t) => t.category == TaskCategory.business).length;
+    }
+  }
+
   List<TodoTask> _applyFilter(List<TodoTask> all, DateTime now) {
     final today = dateOnly(now);
     return all.where((task) {
@@ -59,10 +83,75 @@ class _TasksScreenState extends State<TasksScreen> {
     }).toList();
   }
 
+  void _showFilterSheet() {
+    const extraFilters = [
+      _TaskFilter.all,
+      _TaskFilter.today,
+      _TaskFilter.upcoming,
+      _TaskFilter.overdue,
+      _TaskFilter.high,
+      _TaskFilter.personal,
+      _TaskFilter.business,
+    ];
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: context.clrSurface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+      ),
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(8, 12, 8, 12),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+                child: Text(
+                  'Filter tasks',
+                  style: Theme.of(ctx).textTheme.titleMedium?.copyWith(
+                        fontWeight: FontWeight.w700,
+                      ),
+                ),
+              ),
+              ...extraFilters.map((f) {
+                final selected = f == _filter;
+                return ListTile(
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  title: Text(
+                    f.label,
+                    style: TextStyle(
+                      fontWeight:
+                          selected ? FontWeight.w700 : FontWeight.w500,
+                      color:
+                          selected ? ctx.clrPrimary : ctx.clrTextPrimary,
+                    ),
+                  ),
+                  trailing: selected
+                      ? Icon(Icons.check_rounded, color: ctx.clrPrimary)
+                      : null,
+                  onTap: () {
+                    setState(() => _filter = f);
+                    Navigator.of(ctx).pop();
+                  },
+                );
+              }),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final now = widget.store.now;
-    final filtered = _applyFilter(widget.store.tasks.toList(), now);
+    final allTasks = widget.store.tasks.toList();
+    final filtered = _applyFilter(allTasks, now);
+    final dueTodayCount = widget.store.todayPendingTasks.length;
 
     final pending = filtered.where((t) => !t.isCompleted).toList()
       ..sort((a, b) => a.dueDate.compareTo(b.dueDate));
@@ -72,327 +161,810 @@ class _TasksScreenState extends State<TasksScreen> {
             .compareTo(a.completedAt ?? a.dueDate),
       );
 
-    return ListView(
-      padding: const EdgeInsets.fromLTRB(
-        AppTokens.xl,
-        AppTokens.xl,
-        AppTokens.xl,
-        100,
-      ),
-      children: [
-        Row(
-          children: [
-            Expanded(
-              child: Text(
-                'Tasks',
-                style: Theme.of(context).textTheme.headlineMedium,
-              ),
-            ),
-            // Show summary counts
-            if (widget.store.overdueCount > 0)
-              Container(
-                margin: const EdgeInsets.only(right: 8),
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                decoration: BoxDecoration(
-                  color: context.clrDangerSoft,
-                  borderRadius: BorderRadius.circular(20),
-                  border: Border.all(color: context.clrDangerBorder),
-                ),
-                child: Text(
-                  '${widget.store.overdueCount} overdue',
-                  style: TextStyle(
-                    fontSize: 11,
-                    fontWeight: FontWeight.w600,
-                    color: context.clrDanger,
-                  ),
-                ),
-              ),
-          ],
-        ),
-        const SizedBox(height: AppTokens.md),
+    final isDesktop =
+        MediaQuery.sizeOf(context).width >= AppTokens.desktopBreakpoint;
 
-        // ── Search ──────────────────────────────────────────────────────
-        TextField(
-          decoration: InputDecoration(
-            hintText: 'Search tasks…',
-            prefixIcon: Icon(
-              Icons.search_rounded,
-              size: 20,
-              color: context.clrTextMuted,
-            ),
-            suffixIcon: _query.isNotEmpty
-                ? IconButton(
-                    icon: Icon(Icons.clear_rounded,
-                        size: 18, color: context.clrTextMuted),
-                    onPressed: () => setState(() => _query = ''),
-                  )
-                : null,
+    const primaryFilters = [
+      _TaskFilter.all,
+      _TaskFilter.today,
+      _TaskFilter.upcoming,
+      _TaskFilter.overdue,
+    ];
+
+    return SafeArea(
+      bottom: false,
+      child: ListView(
+        padding: const EdgeInsets.fromLTRB(
+          AppTokens.xl,
+          AppTokens.sm,
+          AppTokens.xl,
+          116,
+        ),
+        children: [
+          // ── Brand row (mobile; desktop shows it in sidebar) ────────────
+          if (!isDesktop)
+            Padding(
+              padding: const EdgeInsets.only(top: 4, bottom: 18),
+              child: Row(
+                children: [
+                  ClipOval(
+                    child: Image.asset(
+                      'assets/images/app_logo.jpg',
+                      width: 34,
+                      height: 34,
+                      fit: BoxFit.cover,
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      'DPS TODO',
+                      style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                            fontSize: 17,
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: -0.3,
+                            color: context.clrTextPrimary,
+                          ),
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: 'Reminders',
+                    onPressed: () {
+                      final enabled = widget.store.notificationsEnabled;
+                      final msg = enabled
+                          ? (dueTodayCount == 0
+                              ? 'Reminders are on · No tasks due today'
+                              : 'Reminders are on · $dueTodayCount '
+                                  '${dueTodayCount == 1 ? 'task' : 'tasks'} due today')
+                          : 'Reminders are turned off in Settings';
+                      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+                        SnackBar(
+                          content: Text(msg),
+                          behavior: SnackBarBehavior.floating,
+                        ),
+                      );
+                    },
+                    icon: Icon(
+                      widget.store.notificationsEnabled
+                          ? Icons.notifications_none_rounded
+                          : Icons.notifications_off_outlined,
+                      size: 24,
+                      color: context.clrTextPrimary,
+                    ),
+                  ),
+                ],
+              ),
+            )
+          else
+            const SizedBox(height: AppTokens.sm),
+
+          // ── Title & subtitle ───────────────────────────────────────────
+          Text(
+            'Tasks',
+            style: Theme.of(context).textTheme.headlineMedium?.copyWith(
+                  fontSize: 30,
+                  fontWeight: FontWeight.w800,
+                  letterSpacing: -0.7,
+                  color: context.clrTextPrimary,
+                ),
           ),
-          onChanged: (val) => setState(() => _query = val.trim()),
-        ),
-        const SizedBox(height: AppTokens.md),
+          const SizedBox(height: 2),
+          Text(
+            '$dueTodayCount ${dueTodayCount == 1 ? 'task' : 'tasks'} due today',
+            style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                  fontSize: 14.5,
+                  color: context.clrTextSecondary,
+                ),
+          ),
+          const SizedBox(height: AppTokens.lg),
 
-        // ── Filter chips ─────────────────────────────────────────────────
-        SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
-          child: Row(
-            children: _TaskFilter.values.map((f) {
-              final selected = f == _filter;
-              return Padding(
-                padding: const EdgeInsets.only(right: 8),
-                child: FilterChip(
-                  label: Text(f.label),
-                  selected: selected,
-                  onSelected: (_) => setState(() => _filter = f),
-                  selectedColor: context.clrPrimarySoft,
-                  backgroundColor: context.clrSurface,
-                  side: BorderSide(
-                    color: selected
-                        ? context.clrPrimaryBorder
-                        : context.clrBorder,
-                  ),
-                  labelStyle: TextStyle(
-                    fontSize: 12,
-                    fontWeight:
-                        selected ? FontWeight.w600 : FontWeight.w500,
+          // ── Search bar ─────────────────────────────────────────────────
+          Container(
+            decoration: BoxDecoration(
+              color: context.clrSurface,
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(color: context.clrBorder),
+              boxShadow: [
+                BoxShadow(
+                  color: Colors.black
+                      .withValues(alpha: context.isDark ? 0.22 : 0.04),
+                  blurRadius: 12,
+                  offset: const Offset(0, 3),
+                ),
+              ],
+            ),
+            child: TextField(
+              cursorColor: context.clrPrimary,
+              decoration: InputDecoration(
+                hintText: 'Search tasks...',
+                hintStyle: TextStyle(
+                  fontSize: 15,
+                  color: context.clrTextSecondary,
+                ),
+                border: InputBorder.none,
+                enabledBorder: InputBorder.none,
+                focusedBorder: InputBorder.none,
+                filled: false,
+                contentPadding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 14,
+                ),
+                prefixIcon: Icon(
+                  Icons.search_rounded,
+                  size: 22,
+                  color: context.clrTextSecondary,
+                ),
+                suffixIcon: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (_query.isNotEmpty)
+                      IconButton(
+                        tooltip: 'Clear search',
+                        icon: Icon(
+                          Icons.clear_rounded,
+                          size: 18,
+                          color: context.clrTextMuted,
+                        ),
+                        onPressed: () => setState(() => _query = ''),
+                      ),
+                    IconButton(
+                      tooltip: 'Filter',
+                      icon: Icon(
+                        Icons.filter_list_rounded,
+                        size: 22,
+                        color: _filter != _TaskFilter.all &&
+                                !primaryFilters.contains(_filter)
+                            ? context.clrPrimary
+                            : context.clrTextPrimary,
+                      ),
+                      onPressed: _showFilterSheet,
+                    ),
+                  ],
+                ),
+              ),
+              onChanged: (val) => setState(() => _query = val.trim()),
+            ),
+          ),
+          const SizedBox(height: AppTokens.md),
+
+          // ── Filter chips with counts ───────────────────────────────────
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: primaryFilters.map((f) {
+                final selected = f == _filter;
+                final count = _countFor(f, allTasks, now);
+                return Padding(
+                  padding: const EdgeInsets.only(right: 8),
+                  child: Material(
                     color: selected
                         ? context.clrPrimary
-                        : context.clrTextSecondary,
+                        : context.clrSurface,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(11),
+                      side: BorderSide(
+                        color: selected
+                            ? context.clrPrimary
+                            : context.clrBorder,
+                      ),
+                    ),
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(11),
+                      onTap: () => setState(() => _filter = f),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 13,
+                          vertical: 8,
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              f.label,
+                              style: TextStyle(
+                                fontSize: 13.5,
+                                fontWeight: selected
+                                    ? FontWeight.w700
+                                    : FontWeight.w500,
+                                color: selected
+                                    ? Colors.white
+                                    : context.clrTextPrimary,
+                              ),
+                            ),
+                            const SizedBox(width: 6),
+                            Text(
+                              '$count',
+                              style: TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w600,
+                                color: selected
+                                    ? Colors.white.withValues(alpha: 0.9)
+                                    : context.clrTextSecondary,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
                   ),
-                  showCheckmark: false,
-                  shape: RoundedRectangleBorder(
-                    borderRadius:
-                        BorderRadius.circular(AppTokens.radiusSm),
-                  ),
-                ),
-              );
-            }).toList(),
+                );
+              }).toList(),
+            ),
           ),
-        ),
-        const SizedBox(height: AppTokens.lg),
+          const SizedBox(height: AppTokens.xl),
 
-        // ── Empty state ──────────────────────────────────────────────────
-        if (pending.isEmpty && completed.isEmpty)
-          _EmptyTasksState(
-            filter: _filter,
-            hasQuery: _query.isNotEmpty,
-            onAdd: () =>
-                showTaskEditor(context: context, store: widget.store),
-          ),
-
-        // ── Pending tasks ────────────────────────────────────────────────
-        if (pending.isNotEmpty) ...[
+          // ── To Do section ──────────────────────────────────────────────
           Row(
             children: [
               Text(
                 'To Do',
-                style: Theme.of(context).textTheme.titleMedium,
+                style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                      fontSize: 18,
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: -0.3,
+                      color: context.clrTextPrimary,
+                    ),
               ),
-              const SizedBox(width: 8),
-              Container(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-                decoration: BoxDecoration(
-                  color: context.clrSurfaceSubtle,
-                  borderRadius: BorderRadius.circular(10),
-                ),
-                child: Text(
-                  '${pending.length}',
-                  style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w600,
-                    color: context.clrTextSecondary,
-                  ),
-                ),
-              ),
+              const SizedBox(width: 10),
+              _CountBadge(count: pending.length),
             ],
           ),
-          const SizedBox(height: AppTokens.sm),
-          ClipRRect(
-            borderRadius: BorderRadius.circular(AppTokens.radiusLg),
-            child: Container(
-              decoration: BoxDecoration(
-                color: context.clrSurface,
-                borderRadius: BorderRadius.circular(AppTokens.radiusLg),
-                border: Border.all(color: context.clrBorder),
-              ),
-              child: Column(
-                children: pending
-                    .map(
-                      (task) => TaskRow(
-                        task: task,
-                        now: now,
-                        showDate: true,
-                        onToggle: () => widget.store.toggleComplete(task.id),
-                        onTap: () => showTaskEditor(
-                          context: context,
-                          store: widget.store,
-                          existingTask: task,
-                        ),
-                        onReschedule: () => showRescheduleOptions(
-                          context: context,
-                          store: widget.store,
-                          task: task,
-                        ),
-                        onDelete: () => widget.store.deleteTask(task.id),
-                      ),
-                    )
-                    .toList(),
+          const SizedBox(height: AppTokens.md),
+
+          if (pending.isEmpty && _query.isNotEmpty)
+            _SearchEmptyState(
+              onClear: () => setState(() => _query = ''),
+            )
+          else if (pending.isNotEmpty)
+            ...pending.map(
+              (task) => Padding(
+                padding: const EdgeInsets.only(bottom: 12),
+                child: _TaskCardItem(
+                  task: task,
+                  now: now,
+                  onToggle: () => widget.store.toggleComplete(task.id),
+                  onTap: () => showTaskEditor(
+                    context: context,
+                    store: widget.store,
+                    existingTask: task,
+                  ),
+                  onReschedule: () => showRescheduleOptions(
+                    context: context,
+                    store: widget.store,
+                    task: task,
+                  ),
+                  onDelete: () => widget.store.deleteTask(task.id),
+                ),
               ),
             ),
-          ),
-        ],
 
-        // ── Completed tasks ──────────────────────────────────────────────
-        if (completed.isNotEmpty) ...[
-          const SizedBox(height: AppTokens.xxl),
+          // ── Completed collapsible section ──────────────────────────────
+          const SizedBox(height: AppTokens.md),
           GestureDetector(
             onTap: () => setState(() => _showCompleted = !_showCompleted),
             behavior: HitTestBehavior.opaque,
-            child: Row(
-              children: [
-                Text(
-                  'Completed',
-                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                        color: context.clrTextSecondary,
-                      ),
-                ),
-                const SizedBox(width: 8),
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 7,
-                    vertical: 2,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 6),
+              child: Row(
+                children: [
+                  Icon(
+                    _showCompleted
+                        ? Icons.keyboard_arrow_up_rounded
+                        : Icons.keyboard_arrow_down_rounded,
+                    color: context.clrTextPrimary,
+                    size: 22,
                   ),
-                  decoration: BoxDecoration(
-                    color: context.clrSurfaceSubtle,
-                    borderRadius: BorderRadius.circular(10),
+                  const SizedBox(width: 6),
+                  Text(
+                    'Completed',
+                    style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                          fontSize: 18,
+                          fontWeight: FontWeight.w800,
+                          letterSpacing: -0.3,
+                          color: context.clrTextPrimary,
+                        ),
                   ),
-                  child: Text(
-                    '${completed.length}',
-                    style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w600,
-                      color: context.clrTextSecondary,
-                    ),
-                  ),
-                ),
-                const Spacer(),
-                Icon(
-                  _showCompleted
-                      ? Icons.keyboard_arrow_up_rounded
-                      : Icons.keyboard_arrow_down_rounded,
-                  color: context.clrTextSecondary,
-                  size: 20,
-                ),
-              ],
+                  const SizedBox(width: 10),
+                  _CountBadge(count: completed.length),
+                ],
+              ),
             ),
           ),
-          if (_showCompleted) ...[
+          if (_showCompleted && completed.isNotEmpty) ...[
             const SizedBox(height: AppTokens.sm),
-            ClipRRect(
-              borderRadius: BorderRadius.circular(AppTokens.radiusLg),
-              child: Container(
-                decoration: BoxDecoration(
-                  color: context.clrSurface,
-                  borderRadius:
-                      BorderRadius.circular(AppTokens.radiusLg),
-                  border: Border.all(color: context.clrBorder),
-                ),
-                child: Column(
-                  children: completed
-                      .map(
-                        (task) => TaskRow(
-                          task: task,
-                          now: now,
-                          showDate: true,
-                          onToggle: () =>
-                              widget.store.toggleComplete(task.id),
-                          onTap: () => showTaskEditor(
-                            context: context,
-                            store: widget.store,
-                            existingTask: task,
-                          ),
-                          onReschedule: () => showRescheduleOptions(
-                            context: context,
-                            store: widget.store,
-                            task: task,
-                          ),
-                        ),
-                      )
-                      .toList(),
+            ...completed.map(
+              (task) => Padding(
+                padding: const EdgeInsets.only(bottom: 10),
+                child: _TaskCardItem(
+                  task: task,
+                  now: now,
+                  onToggle: () => widget.store.toggleComplete(task.id),
+                  onTap: () => showTaskEditor(
+                    context: context,
+                    store: widget.store,
+                    existingTask: task,
+                  ),
+                  onReschedule: () => showRescheduleOptions(
+                    context: context,
+                    store: widget.store,
+                    task: task,
+                  ),
+                  onDelete: () => widget.store.deleteTask(task.id),
                 ),
               ),
             ),
           ],
+
+          // ── Calm sunset hills footer ───────────────────────────────────
+          const SizedBox(height: 36),
+          const _EndOfListIllustration(),
         ],
+      ),
+    );
+  }
+}
+
+// ── Count badge ───────────────────────────────────────────────────────────
+
+class _CountBadge extends StatelessWidget {
+  const _CountBadge({required this.count});
+  final int count;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
+      decoration: BoxDecoration(
+        color: context.clrSurfaceSubtle,
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Text(
+        '$count',
+        style: TextStyle(
+          fontSize: 13,
+          fontWeight: FontWeight.w700,
+          color: context.clrTextPrimary,
+        ),
+      ),
+    );
+  }
+}
+
+// ── Task card item with left priority stripe & pill tags ──────────────────
+
+class _TaskCardItem extends StatelessWidget {
+  const _TaskCardItem({
+    required this.task,
+    required this.now,
+    required this.onToggle,
+    required this.onTap,
+    required this.onReschedule,
+    required this.onDelete,
+  });
+
+  final TodoTask task;
+  final DateTime now;
+  final VoidCallback onToggle;
+  final VoidCallback onTap;
+  final VoidCallback onReschedule;
+  final VoidCallback onDelete;
+
+  String _formatDue(DateTime due, DateTime now) {
+    final timeStr = DateFormat('h:mm a').format(due);
+    if (isSameDay(due, now)) return 'Today, $timeStr';
+    if (isSameDay(due, dateOnly(now).add(const Duration(days: 1)))) {
+      return 'Tomorrow, $timeStr';
+    }
+    return '${DateFormat('MMM d').format(due)}, $timeStr';
+  }
+
+  Color _stripeColor() {
+    if (task.isCompleted) return AppColors.success;
+    switch (task.priority) {
+      case TaskPriority.high:
+        return AppColors.danger;
+      case TaskPriority.medium:
+        return AppColors.warning;
+      case TaskPriority.low:
+        return AppColors.success;
+    }
+  }
+
+  ({Color bg, Color fg, IconData icon}) _priorityStyle() {
+    switch (task.priority) {
+      case TaskPriority.high:
+        return (
+          bg: AppColors.dangerSoft,
+          fg: AppColors.danger,
+          icon: Icons.arrow_upward_rounded,
+        );
+      case TaskPriority.medium:
+        return (
+          bg: const Color(0xFFFFF0D4),
+          fg: const Color(0xFFB45309),
+          icon: Icons.drag_handle_rounded,
+        );
+      case TaskPriority.low:
+        return (
+          bg: AppColors.successSoft,
+          fg: AppColors.success,
+          icon: Icons.arrow_downward_rounded,
+        );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final pStyle = _priorityStyle();
+    final isOverdue = task.isOverdue(now);
+    final catIcon = task.category == TaskCategory.business
+        ? Icons.work_outline_rounded
+        : Icons.person_outline_rounded;
+
+    return Container(
+      decoration: BoxDecoration(
+        color: context.clrSurface,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: context.clrBorder),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black
+                .withValues(alpha: context.isDark ? 0.25 : 0.05),
+            blurRadius: 14,
+            offset: const Offset(0, 4),
+          ),
+        ],
+      ),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(18),
+        child: Material(
+          color: Colors.transparent,
+          child: InkWell(
+            onTap: onTap,
+            child: IntrinsicHeight(
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  // Left vertical priority stripe
+                  Container(width: 5, color: _stripeColor()),
+
+                  Expanded(
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(14, 14, 6, 14),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          // Checkbox
+                          Padding(
+                            padding: const EdgeInsets.only(top: 10, right: 14),
+                            child: Semantics(
+                              label: task.isCompleted
+                                  ? 'Mark ${task.title} as pending'
+                                  : 'Mark ${task.title} as completed',
+                              button: true,
+                              child: InkWell(
+                                onTap: onToggle,
+                                borderRadius: BorderRadius.circular(7),
+                                child: Container(
+                                  width: 24,
+                                  height: 24,
+                                  decoration: BoxDecoration(
+                                    color: task.isCompleted
+                                        ? context.clrPrimary
+                                        : Colors.transparent,
+                                    borderRadius: BorderRadius.circular(7),
+                                    border: Border.all(
+                                      color: task.isCompleted
+                                          ? context.clrPrimary
+                                          : context.clrTextMuted,
+                                      width: 1.8,
+                                    ),
+                                  ),
+                                  child: task.isCompleted
+                                      ? const Icon(
+                                          Icons.check_rounded,
+                                          size: 16,
+                                          color: Colors.white,
+                                        )
+                                      : null,
+                                ),
+                              ),
+                            ),
+                          ),
+
+                          // Task content
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  task.title,
+                                  style: TextStyle(
+                                    fontSize: 16.5,
+                                    fontWeight: FontWeight.w700,
+                                    color: task.isCompleted
+                                        ? context.clrTextMuted
+                                        : context.clrTextPrimary,
+                                    decoration: task.isCompleted
+                                        ? TextDecoration.lineThrough
+                                        : null,
+                                  ),
+                                ),
+                                const SizedBox(height: 5),
+                                Row(
+                                  children: [
+                                    Icon(
+                                      Icons.access_time_rounded,
+                                      size: 15,
+                                      color: isOverdue
+                                          ? context.clrDanger
+                                          : context.clrTextSecondary,
+                                    ),
+                                    const SizedBox(width: 5),
+                                    Text(
+                                      _formatDue(task.dueDate, now),
+                                      style: TextStyle(
+                                        fontSize: 13.5,
+                                        fontWeight: FontWeight.w400,
+                                        color: isOverdue
+                                            ? context.clrDanger
+                                            : context.clrTextSecondary,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                                const SizedBox(height: 10),
+                                Wrap(
+                                  spacing: 8,
+                                  runSpacing: 6,
+                                  children: [
+                                    _MetaPill(
+                                      label: task.category.label,
+                                      icon: catIcon,
+                                      bg: context.clrPrimarySoft,
+                                      fg: context.clrPrimary,
+                                    ),
+                                    _MetaPill(
+                                      label: task.priority.label,
+                                      icon: pStyle.icon,
+                                      bg: pStyle.bg,
+                                      fg: pStyle.fg,
+                                    ),
+                                  ],
+                                ),
+                              ],
+                            ),
+                          ),
+
+                          // More actions menu
+                          PopupMenuButton<String>(
+                            tooltip: 'More options',
+                            icon: Icon(
+                              Icons.more_horiz_rounded,
+                              color: context.clrTextSecondary,
+                            ),
+                            onSelected: (value) {
+                              if (value == 'edit') onTap();
+                              if (value == 'reschedule') onReschedule();
+                              if (value == 'toggle') onToggle();
+                              if (value == 'delete') onDelete();
+                            },
+                            itemBuilder: (ctx) => [
+                              const PopupMenuItem(
+                                value: 'edit',
+                                child: Text('Edit'),
+                              ),
+                              const PopupMenuItem(
+                                value: 'reschedule',
+                                child: Text('Reschedule'),
+                              ),
+                              PopupMenuItem(
+                                value: 'toggle',
+                                child: Text(
+                                  task.isCompleted
+                                      ? 'Mark pending'
+                                      : 'Mark completed',
+                                ),
+                              ),
+                              PopupMenuItem(
+                                value: 'delete',
+                                child: Text(
+                                  'Delete',
+                                  style: TextStyle(color: ctx.clrDanger),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _MetaPill extends StatelessWidget {
+  const _MetaPill({
+    required this.label,
+    required this.icon,
+    required this.bg,
+    required this.fg,
+  });
+
+  final String label;
+  final IconData icon;
+  final Color bg;
+  final Color fg;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 14, color: fg),
+          const SizedBox(width: 4),
+          Text(
+            label,
+            style: TextStyle(
+              fontSize: 12.5,
+              fontWeight: FontWeight.w600,
+              color: fg,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _SearchEmptyState extends StatelessWidget {
+  const _SearchEmptyState({required this.onClear});
+  final VoidCallback onClear;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(vertical: 28, horizontal: 16),
+      decoration: BoxDecoration(
+        color: context.clrSurface,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: context.clrBorder),
+      ),
+      child: Column(
+        children: [
+          Icon(Icons.search_off_rounded, size: 36, color: context.clrTextMuted),
+          const SizedBox(height: 8),
+          Text(
+            'No tasks match your search.',
+            style: Theme.of(context).textTheme.bodyMedium,
+          ),
+          const SizedBox(height: 4),
+          TextButton(
+            onPressed: onClear,
+            child: const Text('Clear search'),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+// ── Minimal sunset hills illustration ("That's everything for now") ───────
+
+class _EndOfListIllustration extends StatelessWidget {
+  const _EndOfListIllustration();
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      children: [
+        SizedBox(
+          width: 196,
+          height: 86,
+          child: CustomPaint(
+            painter: _SunsetHillsPainter(isDark: context.isDark),
+          ),
+        ),
+        const SizedBox(height: 10),
+        Text(
+          "That's everything for now",
+          style: TextStyle(
+            fontSize: 15,
+            fontWeight: FontWeight.w400,
+            color: context.clrTextSecondary,
+          ),
+        ),
       ],
     );
   }
 }
 
-class _EmptyTasksState extends StatelessWidget {
-  const _EmptyTasksState({
-    required this.filter,
-    required this.hasQuery,
-    required this.onAdd,
-  });
-
-  final _TaskFilter filter;
-  final bool hasQuery;
-  final VoidCallback onAdd;
+class _SunsetHillsPainter extends CustomPainter {
+  const _SunsetHillsPainter({required this.isDark});
+  final bool isDark;
 
   @override
-  Widget build(BuildContext context) {
-    final String message;
-    final IconData icon;
+  void paint(Canvas canvas, Size size) {
+    final w = size.width;
+    final h = size.height;
 
-    if (hasQuery) {
-      message = 'No tasks match your search.';
-      icon = Icons.search_off_rounded;
-    } else {
-      switch (filter) {
-        case _TaskFilter.today:
-          message = 'No tasks scheduled for today.';
-          icon = Icons.wb_sunny_outlined;
-        case _TaskFilter.overdue:
-          message = 'No overdue tasks. You\'re all caught up!';
-          icon = Icons.check_circle_outline_rounded;
-        case _TaskFilter.upcoming:
-          message = 'No upcoming tasks scheduled.';
-          icon = Icons.event_available_outlined;
-        default:
-          message = 'No tasks yet. Add one to get started.';
-          icon = Icons.check_circle_outline_rounded;
-      }
+    final sunCenter = Offset(w * 0.56, h * 0.54);
+    const sunRadius = 21.0;
+
+    // Warm sun rays
+    final rayPaint = Paint()
+      ..color = AppColors.warningLight.withValues(alpha: isDark ? 0.65 : 0.9)
+      ..strokeWidth = 3
+      ..strokeCap = StrokeCap.round;
+    const angles = [-2.55, -2.05, -1.57, -1.10, -0.60];
+    for (final angle in angles) {
+      final start = Offset(
+        sunCenter.dx + (sunRadius + 6) * math.cos(angle),
+        sunCenter.dy + (sunRadius + 6) * math.sin(angle),
+      );
+      final end = Offset(
+        sunCenter.dx + (sunRadius + 13) * math.cos(angle),
+        sunCenter.dy + (sunRadius + 13) * math.sin(angle),
+      );
+      canvas.drawLine(start, end, rayPaint);
     }
 
-    return Container(
-      padding: const EdgeInsets.symmetric(vertical: 36, horizontal: 16),
-      decoration: BoxDecoration(
-        color: context.clrSurface,
-        borderRadius: BorderRadius.circular(AppTokens.radiusLg),
-        border: Border.all(color: context.clrBorder),
-      ),
-      child: Column(
-        children: [
-          Icon(icon, size: 40, color: context.clrTextMuted),
-          const SizedBox(height: 12),
-          Text(
-            message,
-            style: Theme.of(context).textTheme.bodyMedium,
-            textAlign: TextAlign.center,
-          ),
-          if (!hasQuery && filter == _TaskFilter.all) ...[
-            const SizedBox(height: 10),
-            TextButton.icon(
-              onPressed: onAdd,
-              icon: const Icon(Icons.add_rounded, size: 18),
-              label: const Text('Add a task'),
-            ),
-          ],
+    // Soft rising sun disc
+    final sunPaint = Paint()
+      ..shader = LinearGradient(
+        begin: Alignment.topCenter,
+        end: Alignment.bottomCenter,
+        colors: [
+          AppColors.warningLight.withValues(alpha: isDark ? 0.75 : 0.95),
+          AppColors.warning.withValues(alpha: isDark ? 0.45 : 0.65),
         ],
-      ),
+      ).createShader(Rect.fromCircle(center: sunCenter, radius: sunRadius));
+    canvas.drawCircle(sunCenter, sunRadius, sunPaint);
+
+    // Back soft teal ridge
+    final back = Path()
+      ..moveTo(w * 0.02, h * 0.95)
+      ..quadraticBezierTo(w * 0.25, h * 0.52, w * 0.44, h * 0.68)
+      ..quadraticBezierTo(w * 0.68, h * 0.48, w * 0.96, h * 0.95)
+      ..close();
+    canvas.drawPath(
+      back,
+      Paint()
+        ..color = AppColors.primaryLight.withValues(alpha: isDark ? 0.28 : 0.35),
+    );
+
+    // Front teal mountain peak
+    final front = Path()
+      ..moveTo(w * 0.14, h * 0.95)
+      ..quadraticBezierTo(w * 0.46, h * 0.36, w * 0.80, h * 0.95)
+      ..close();
+    canvas.drawPath(
+      front,
+      Paint()
+        ..shader = LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [
+            AppColors.primaryLight.withValues(alpha: isDark ? 0.55 : 0.75),
+            AppColors.primary.withValues(alpha: isDark ? 0.40 : 0.55),
+          ],
+        ).createShader(Rect.fromLTWH(0, h * 0.40, w, h * 0.55)),
     );
   }
+
+  @override
+  bool shouldRepaint(covariant _SunsetHillsPainter oldDelegate) =>
+      oldDelegate.isDark != isDark;
 }

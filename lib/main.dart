@@ -11,7 +11,11 @@ Future<void> main() async {
   await NotificationService.instance.init();
   final prefs = await SharedPreferences.getInstance();
   final store = TaskStore(prefs: prefs);
-  await store.load();
+  try {
+    await store.load();
+  } catch (e) {
+    debugPrint('Failed to load tasks on startup: $e');
+  }
 
   runApp(DpsTodoApp(store: store));
 }

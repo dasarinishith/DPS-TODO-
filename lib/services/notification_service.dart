@@ -26,6 +26,19 @@ class NotificationService {
       FlutterLocalNotificationsPlugin();
   bool _initialized = false;
   bool _permissionGranted = false;
+  bool _permissionChecked = false;
+
+  /// iOS keeps only 64 pending local notifications per app.
+  static const int maxIosPendingNotifications = 64;
+
+  /// Whether the platform permission check/request has actually run.
+  bool get permissionChecked => _permissionChecked;
+
+  /// Whether notification permission is currently granted.
+  bool get permissionGranted => _permissionGranted;
+
+  /// Whether notification permission was explicitly denied on a real platform.
+  bool get permissionDenied => _permissionChecked && !_permissionGranted;
 
   // ── Test/debug hooks ─────────────────────────────────────────────────────
   /// Task id passed to the most recent [scheduleTaskReminder] call.
@@ -34,6 +47,14 @@ class NotificationService {
   int? lastScheduledNotificationId;
   /// Notification id of the most recent cancellation request.
   int? lastCancelledNotificationId;
+  /// Notification IDs chosen for scheduling in the most recent [syncAllTasks].
+  List<int> lastSyncedScheduledIds = const [];
+  /// Notification IDs marked for cancellation in the most recent [syncAllTasks].
+  List<int> lastSyncedCancelledIds = const [];
+  /// Total number of [syncAllTasks] invocations (useful in tests).
+  int syncCallCount = 0;
+  /// Total number of [cancelAll] invocations (useful in tests).
+  int cancelAllCallCount = 0;
 
   static const String _channelId = 'dps_todo_reminders';
   static const String _channelName = 'Task Reminders';
@@ -123,6 +144,7 @@ class NotificationService {
           AndroidFlutterLocalNotificationsPlugin>();
       if (android != null) {
         final granted = await android.requestNotificationsPermission();
+        _permissionChecked = true;
         _permissionGranted = granted ?? false;
         return _permissionGranted;
       }
@@ -135,10 +157,12 @@ class NotificationService {
           badge: true,
           sound: true,
         );
+        _permissionChecked = true;
         _permissionGranted = granted ?? false;
         return _permissionGranted;
       }
 
+      _permissionChecked = true;
       _permissionGranted = true;
       return true;
     } catch (e) {
@@ -249,40 +273,123 @@ class NotificationService {
     }
   }
 
+  /// Cancels all pending notifications managed by the plugin.
+  /// Used once during migration from the legacy colliding hash IDs.
+  Future<void> cancelAll() async {
+    cancelAllCallCount++;
+    if (kIsWeb || !_initialized) return;
+    try {
+      await _plugin.cancelAll();
+      if (kDebugMode) {
+        debugPrint('[NotificationService] Cancelled all pending notifications');
+      }
+    } catch (e) {
+      if (kDebugMode) debugPrint('[NotificationService] cancelAll error: $e');
+    }
+  }
+
+  /// Computes which tasks should be scheduled vs cancelled given [enabled],
+  /// [scope], [defaultLeadTime], [now], and an optional [maxPending] cap
+  /// (used for iOS's 64-notification limit).
+  static ({
+    List<({TodoTask task, DateTime notifyAt})> toSchedule,
+    List<int> toCancel,
+  }) planSync({
+    required List<TodoTask> tasks,
+    required bool enabled,
+    required NotificationScope scope,
+    required TaskReminder defaultLeadTime,
+    required DateTime now,
+    int? maxPending,
+  }) {
+    final candidates = <({TodoTask task, DateTime notifyAt})>[];
+    final toCancel = <int>[];
+
+    for (final task in tasks) {
+      final effective = effectiveReminder(task, scope, defaultLeadTime);
+      final shouldHaveNotification =
+          enabled && !task.isCompleted && effective != TaskReminder.none;
+
+      if (!shouldHaveNotification) {
+        toCancel.add(task.notificationId);
+        continue;
+      }
+
+      final notifyAt = task.dueDate.subtract(effective.leadDuration);
+      if (!notifyAt.isAfter(now)) {
+        toCancel.add(task.notificationId);
+        continue;
+      }
+
+      candidates.add((task: task, notifyAt: notifyAt));
+    }
+
+    candidates.sort((a, b) {
+      final timeCmp = a.notifyAt.compareTo(b.notifyAt);
+      if (timeCmp != 0) return timeCmp;
+      final prioCmp =
+          b.task.priority.index.compareTo(a.task.priority.index);
+      if (prioCmp != 0) return prioCmp;
+      return a.task.notificationId.compareTo(b.task.notificationId);
+    });
+
+    if (maxPending != null && candidates.length > maxPending) {
+      final overflow = candidates.sublist(maxPending);
+      for (final item in overflow) {
+        toCancel.add(item.task.notificationId);
+      }
+      return (
+        toSchedule: candidates.sublist(0, maxPending),
+        toCancel: toCancel,
+      );
+    }
+
+    return (toSchedule: candidates, toCancel: toCancel);
+  }
+
   // ── Full sync ───────────────────────────────────────────────────────────
 
   /// Reconciles all pending notifications with the current task list.
   /// Uses per-task IDs so only the relevant notifications change.
+  /// On iOS, caps scheduled notifications to the soonest 64 and cancels any
+  /// overflow so newer sooner reminders are never dropped.
   Future<void> syncAllTasks({
     required List<TodoTask> tasks,
     required bool enabled,
     required NotificationScope scope,
     required TaskReminder defaultLeadTime,
+    DateTime? now,
+    int? maxPendingNotifications,
   }) async {
+    syncCallCount++;
+    final effectiveCap = maxPendingNotifications ??
+        (!kIsWeb && defaultTargetPlatform == TargetPlatform.iOS
+            ? maxIosPendingNotifications
+            : null);
+    final plan = planSync(
+      tasks: tasks,
+      enabled: enabled,
+      scope: scope,
+      defaultLeadTime: defaultLeadTime,
+      now: now ?? DateTime.now(),
+      maxPending: effectiveCap,
+    );
+    lastSyncedScheduledIds =
+        plan.toSchedule.map((e) => e.task.notificationId).toList();
+    lastSyncedCancelledIds = List<int>.from(plan.toCancel);
+
     if (kIsWeb || !_initialized) return;
 
     try {
-      for (final task in tasks) {
-        final effective = effectiveReminder(task, scope, defaultLeadTime);
-        final shouldHaveNotification =
-            enabled && !task.isCompleted && effective != TaskReminder.none;
-
-        if (!shouldHaveNotification) {
-          await cancelTaskReminder(task.notificationId);
-          continue;
-        }
-
-        final notifyAt = task.dueDate.subtract(effective.leadDuration);
-        if (!notifyAt.isAfter(DateTime.now())) {
-          await cancelTaskReminder(task.notificationId);
-          continue;
-        }
-
+      for (final id in plan.toCancel) {
+        await cancelTaskReminder(id);
+      }
+      for (final item in plan.toSchedule) {
         await _scheduleAt(
-          id: task.notificationId,
-          title: task.title,
-          body: _buildBody(task),
-          scheduledTime: notifyAt,
+          id: item.task.notificationId,
+          title: item.task.title,
+          body: _buildBody(item.task),
+          scheduledTime: item.notifyAt,
         );
       }
     } catch (e, st) {

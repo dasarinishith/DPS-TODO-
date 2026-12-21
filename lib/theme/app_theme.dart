@@ -5,25 +5,28 @@ import 'package:google_fonts/google_fonts.dart';
 class AppColors {
   AppColors._();
 
-  // ── Light theme ──────────────────────────────────────────────────────────
-  static const Color primary = Color(0xFF3659E3);
-  static const Color primarySoft = Color(0xFFEEF2FF);
-  static const Color primaryBorder = Color(0xFFC7D2FE);
+  // ── Light theme (Teal + Warm Amber, Microsoft 365-inspired) ─────────────
+  static const Color primary = Color(0xFF0F7C78);
+  static const Color primaryDark = Color(0xFF0B5F5C);
+  static const Color primaryLight = Color(0xFF1A9E99);
+  static const Color primarySoft = Color(0xFFE0F1F0);
+  static const Color primaryBorder = Color(0xFFB5DCD9);
 
-  static const Color background = Color(0xFFF7F8FC);
+  static const Color background = Color(0xFFF6F9F9);
   static const Color surface = Color(0xFFFFFFFF);
-  static const Color surfaceSubtle = Color(0xFFF1F3F9);
-  static const Color border = Color(0xFFE8EAF0);
+  static const Color surfaceSubtle = Color(0xFFEEF3F3);
+  static const Color border = Color(0xFFE3EAE9);
 
-  static const Color textPrimary = Color(0xFF171923);
-  static const Color textSecondary = Color(0xFF777D8C);
-  static const Color textMuted = Color(0xFFA0A6B4);
+  static const Color textPrimary = Color(0xFF222222);
+  static const Color textSecondary = Color(0xFF5A6466);
+  static const Color textMuted = Color(0xFF8C9799);
 
   static const Color success = Color(0xFF16A36A);
-  static const Color successSoft = Color(0xFFE8F8F2);
+  static const Color successSoft = Color(0xFFE6F6EF);
 
-  static const Color warning = Color(0xFFE6A23C);
-  static const Color warningSoft = Color(0xFFFFFAEB);
+  static const Color warning = Color(0xFFF59E0B);
+  static const Color warningLight = Color(0xFFFBBF24);
+  static const Color warningSoft = Color(0xFFFFF8E8);
   static const Color warningBorder = Color(0xFFFDE68A);
 
   static const Color danger = Color(0xFFDC4C4C);
@@ -31,9 +34,9 @@ class AppColors {
   static const Color dangerBorder = Color(0xFFFECACA);
 
   // ── Dark theme ───────────────────────────────────────────────────────────
-  static const Color darkPrimary = Color(0xFF8298FF);
-  static const Color darkPrimarySoft = Color(0xFF1E2347);
-  static const Color darkPrimaryBorder = Color(0xFF3D52A0);
+  static const Color darkPrimary = Color(0xFF3FB8B3);
+  static const Color darkPrimarySoft = Color(0xFF123231);
+  static const Color darkPrimaryBorder = Color(0xFF1E5452);
 
   static const Color darkBackground = Color(0xFF111318);
   static const Color darkSurface = Color(0xFF1C2028);
@@ -94,78 +97,78 @@ class AppTheme {
   AppTheme._();
 
   static TextTheme _textTheme(Color primary, Color secondary, Color muted) {
-    final base = GoogleFonts.interTextTheme();
+    final base = GoogleFonts.plusJakartaSansTextTheme();
     return base.copyWith(
       displayLarge: base.displayLarge?.copyWith(
         color: primary,
         fontWeight: FontWeight.w700,
         letterSpacing: -0.5,
       ),
-      headlineLarge: GoogleFonts.inter(
+      headlineLarge: GoogleFonts.plusJakartaSans(
         fontSize: 28,
         fontWeight: FontWeight.w700,
         color: primary,
         letterSpacing: -0.5,
       ),
-      headlineMedium: GoogleFonts.inter(
-        fontSize: 24,
-        fontWeight: FontWeight.w700,
+      headlineMedium: GoogleFonts.plusJakartaSans(
+        fontSize: 26,
+        fontWeight: FontWeight.w800,
         color: primary,
-        letterSpacing: -0.4,
+        letterSpacing: -0.5,
       ),
-      headlineSmall: GoogleFonts.inter(
-        fontSize: 20,
-        fontWeight: FontWeight.w600,
+      headlineSmall: GoogleFonts.plusJakartaSans(
+        fontSize: 21,
+        fontWeight: FontWeight.w700,
         color: primary,
         letterSpacing: -0.3,
       ),
-      titleLarge: GoogleFonts.inter(
+      titleLarge: GoogleFonts.plusJakartaSans(
         fontSize: 18,
-        fontWeight: FontWeight.w600,
+        fontWeight: FontWeight.w700,
         color: primary,
         letterSpacing: -0.2,
       ),
-      titleMedium: GoogleFonts.inter(
+      titleMedium: GoogleFonts.plusJakartaSans(
         fontSize: 15,
         fontWeight: FontWeight.w600,
         color: primary,
       ),
-      titleSmall: GoogleFonts.inter(
+      titleSmall: GoogleFonts.plusJakartaSans(
         fontSize: 13,
         fontWeight: FontWeight.w600,
         color: secondary,
         letterSpacing: 0.1,
       ),
-      bodyLarge: GoogleFonts.inter(
+      bodyLarge: GoogleFonts.plusJakartaSans(
         fontSize: 15,
         fontWeight: FontWeight.w400,
         color: primary,
       ),
-      bodyMedium: GoogleFonts.inter(
+      bodyMedium: GoogleFonts.plusJakartaSans(
         fontSize: 14,
         fontWeight: FontWeight.w400,
         color: secondary,
       ),
-      bodySmall: GoogleFonts.inter(
+      bodySmall: GoogleFonts.plusJakartaSans(
         fontSize: 12,
         fontWeight: FontWeight.w400,
         color: muted,
       ),
-      labelLarge: GoogleFonts.inter(
+      labelLarge: GoogleFonts.plusJakartaSans(
         fontSize: 14,
         fontWeight: FontWeight.w600,
         color: primary,
       ),
-      labelMedium: GoogleFonts.inter(
+      labelMedium: GoogleFonts.plusJakartaSans(
         fontSize: 12,
         fontWeight: FontWeight.w500,
         color: secondary,
       ),
-      labelSmall: GoogleFonts.inter(
+      labelSmall: GoogleFonts.plusJakartaSans(
         fontSize: 11,
         fontWeight: FontWeight.w500,
         color: muted,
-        letterSpacing: 0.3,
+        letterSpacing: 0.2,
       ),
     );
   }
@@ -338,20 +341,23 @@ class AppTheme {
       navigationBarTheme: NavigationBarThemeData(
         backgroundColor: surfaceColor,
         indicatorColor: navIndicator,
+        indicatorShape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(14),
+        ),
         elevation: 0,
-        height: AppTokens.navBarHeight,
+        height: 68,
         labelTextStyle: WidgetStateProperty.resolveWith((states) {
           final selected = states.contains(WidgetState.selected);
-          return GoogleFonts.inter(
-            fontSize: 11,
-            fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
-            color: selected ? primary : textSecondary,
+          return GoogleFonts.plusJakartaSans(
+            fontSize: 11.5,
+            fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+            color: selected ? primary : textPrimary,
           );
         }),
         iconTheme: WidgetStateProperty.resolveWith((states) {
           final selected = states.contains(WidgetState.selected);
           return IconThemeData(
-            size: AppTokens.iconMd,
+            size: 22,
             color: selected ? primary : textSecondary,
           );
         }),

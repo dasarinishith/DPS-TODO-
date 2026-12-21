@@ -23,6 +23,9 @@ dependencies:
   timezone: ^0.11.2
   flutter_timezone: ^5.1.1
   google_fonts: ^6.2.1
+  speech_to_text: ^7.4.0
+  http: ^1.7.0
+  flutter_secure_storage: ^10.3.4
 
 dev_dependencies:
   flutter_test:
@@ -39,3 +42,7 @@ flutter:
   uses-material-design: true
   assets:
     - assets/images/app_logo.jpg
+    - assets/images/empty_tasks.png
+    - assets/images/header_scenery.png
+    - assets/images/header_scenery_evening.png
+    - assets/images/header_scenery_night.png

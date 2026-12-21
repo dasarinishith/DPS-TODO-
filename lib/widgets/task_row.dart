@@ -100,217 +100,286 @@ class _TaskRowState extends State<TaskRow>
     }
   }
 
+  String _formatDue(DateTime due, DateTime now) {
+    final timeStr = DateFormat('h:mm a').format(due);
+    if (isSameDay(due, now)) return 'Today, $timeStr';
+    if (isSameDay(due, dateOnly(now).add(const Duration(days: 1)))) {
+      return 'Tomorrow, $timeStr';
+    }
+    return '${DateFormat('MMM d').format(due)}, $timeStr';
+  }
+
+  Color _stripeColor(TodoTask task) {
+    if (task.isCompleted) return AppColors.success;
+    switch (task.priority) {
+      case TaskPriority.high:
+        return AppColors.danger;
+      case TaskPriority.medium:
+        return AppColors.warning;
+      case TaskPriority.low:
+        return AppColors.success;
+    }
+  }
+
+  ({Color bg, Color fg, IconData icon}) _priorityStyle(TodoTask task) {
+    switch (task.priority) {
+      case TaskPriority.high:
+        return (
+          bg: AppColors.dangerSoft,
+          fg: AppColors.danger,
+          icon: Icons.arrow_upward_rounded,
+        );
+      case TaskPriority.medium:
+        return (
+          bg: const Color(0xFFFFF0D4),
+          fg: const Color(0xFFB45309),
+          icon: Icons.drag_handle_rounded,
+        );
+      case TaskPriority.low:
+        return (
+          bg: AppColors.successSoft,
+          fg: AppColors.success,
+          icon: Icons.arrow_downward_rounded,
+        );
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final task = widget.task;
     final isOverdue = task.isOverdue(widget.now);
-    final timeStr = DateFormat('h:mm a').format(task.dueDate);
-    final dateStr = DateFormat('MMM d').format(task.dueDate);
-    final border = context.clrBorder;
     final surface = context.clrSurface;
+    final pStyle = _priorityStyle(task);
+    final catIcon = task.category == TaskCategory.business
+        ? Icons.work_outline_rounded
+        : Icons.person_outline_rounded;
 
     final rowContent = Material(
       color: surface,
       child: InkWell(
         // An open action tray consumes taps as "close", not "open details".
         onTap: _isOpen ? _closeActions : widget.onTap,
-        child: Container(
-          padding: const EdgeInsets.symmetric(
-            horizontal: AppTokens.md,
-            vertical: AppTokens.sm + 2,
-          ),
-          decoration: BoxDecoration(
-            border: Border(bottom: BorderSide(color: border, width: 1)),
-          ),
+        child: IntrinsicHeight(
           child: Row(
-            crossAxisAlignment: CrossAxisAlignment.center,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              // ── Animated checkbox ───────────────────────────────────────
-              Semantics(
-                label: task.isCompleted
-                    ? 'Mark ${task.title} as incomplete'
-                    : 'Mark ${task.title} as completed',
-                button: true,
-                checked: task.isCompleted,
-                child: GestureDetector(
-                  onTap: _animateAndToggle,
-                  behavior: HitTestBehavior.opaque,
-                  child: SizedBox(
-                    width: 44,
-                    height: 44,
-                    child: Center(
-                      child: ScaleTransition(
-                        scale: _checkScale,
-                        child: AnimatedContainer(
-                          duration: AppTokens.medium,
-                          width: 22,
-                          height: 22,
-                          decoration: BoxDecoration(
-                            color: task.isCompleted
-                                ? context.clrPrimary
-                                : Colors.transparent,
-                            borderRadius: BorderRadius.circular(6),
-                            border: Border.all(
-                              color: task.isCompleted
-                                  ? context.clrPrimary
-                                  : context.clrTextMuted,
-                              width: 1.6,
+              // ── Left vertical priority accent stripe ────────────────────
+              Container(width: 5, color: _stripeColor(task)),
+
+              Expanded(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(6, 14, 6, 14),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      // ── Animated checkbox ───────────────────────────────
+                      Padding(
+                        padding: const EdgeInsets.only(top: 2, right: 4),
+                        child: Semantics(
+                          label: task.isCompleted
+                              ? 'Mark ${task.title} as incomplete'
+                              : 'Mark ${task.title} as completed',
+                          button: true,
+                          checked: task.isCompleted,
+                          child: GestureDetector(
+                            onTap: _animateAndToggle,
+                            behavior: HitTestBehavior.opaque,
+                            child: SizedBox(
+                              width: 44,
+                              height: 44,
+                              child: Center(
+                                child: ScaleTransition(
+                                  scale: _checkScale,
+                                  child: AnimatedContainer(
+                                    duration: AppTokens.medium,
+                                    width: 24,
+                                    height: 24,
+                                    decoration: BoxDecoration(
+                                      color: task.isCompleted
+                                          ? context.clrPrimary
+                                          : Colors.transparent,
+                                      borderRadius: BorderRadius.circular(7),
+                                      border: Border.all(
+                                        color: task.isCompleted
+                                            ? context.clrPrimary
+                                            : context.clrTextMuted,
+                                        width: 1.8,
+                                      ),
+                                    ),
+                                    child: task.isCompleted
+                                        ? const Icon(
+                                            Icons.check_rounded,
+                                            size: 16,
+                                            color: Colors.white,
+                                          )
+                                        : null,
+                                  ),
+                                ),
+                              ),
                             ),
                           ),
-                          child: task.isCompleted
-                              ? const Icon(
-                                  Icons.check_rounded,
-                                  size: 14,
-                                  color: Colors.white,
-                                )
-                              : null,
                         ),
                       ),
-                    ),
-                  ),
-                ),
-              ),
 
-              // ── Title and metadata ──────────────────────────────────────
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    AnimatedDefaultTextStyle(
-                      duration: AppTokens.medium,
-                      style: TextStyle(
-                        fontSize: 15,
-                        fontWeight: FontWeight.w500,
-                        color: task.isCompleted
-                            ? context.clrTextMuted
-                            : context.clrTextPrimary,
-                        decoration: task.isCompleted
-                            ? TextDecoration.lineThrough
-                            : TextDecoration.none,
-                        decorationColor: context.clrTextMuted,
-                      ),
-                      child: Text(task.title, maxLines: 2),
-                    ),
-                    const SizedBox(height: 4),
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 2,
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      children: [
-                        Row(
+                      // ── Title and metadata ──────────────────────────────
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            Icon(
-                              Icons.access_time_outlined,
-                              size: 11,
-                              color: isOverdue
-                                  ? context.clrDanger
-                                  : context.clrTextMuted,
-                            ),
-                            const SizedBox(width: 3),
-                            Text(
-                              widget.showDate
-                                  ? '$dateStr · $timeStr'
-                                  : timeStr,
+                            AnimatedDefaultTextStyle(
+                              duration: AppTokens.medium,
                               style: TextStyle(
-                                fontSize: 12,
-                                fontWeight: isOverdue
-                                    ? FontWeight.w600
-                                    : FontWeight.w400,
-                                color: isOverdue
-                                    ? context.clrDanger
-                                    : context.clrTextSecondary,
+                                fontSize: 16.5,
+                                fontWeight: FontWeight.w700,
+                                color: task.isCompleted
+                                    ? context.clrTextMuted
+                                    : context.clrTextPrimary,
+                                decoration: task.isCompleted
+                                    ? TextDecoration.lineThrough
+                                    : TextDecoration.none,
+                                decorationColor: context.clrTextMuted,
                               ),
+                              child: Text(task.title, maxLines: 2),
+                            ),
+                            const SizedBox(height: 5),
+                            Row(
+                              children: [
+                                Icon(
+                                  Icons.access_time_rounded,
+                                  size: 15,
+                                  color: isOverdue
+                                      ? context.clrDanger
+                                      : context.clrTextSecondary,
+                                ),
+                                const SizedBox(width: 5),
+                                Flexible(
+                                  child: Text(
+                                    widget.showDate
+                                        ? _formatDue(task.dueDate, widget.now)
+                                        : 'Today, ${DateFormat('h:mm a').format(task.dueDate)}',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontSize: 13.5,
+                                      fontWeight: isOverdue
+                                          ? FontWeight.w600
+                                          : FontWeight.w400,
+                                      color: isOverdue
+                                          ? context.clrDanger
+                                          : context.clrTextSecondary,
+                                    ),
+                                  ),
+                                ),
+                                if (isOverdue) ...[
+                                  const SizedBox(width: 6),
+                                  Text(
+                                    'Overdue',
+                                    style: TextStyle(
+                                      fontSize: 11.5,
+                                      fontWeight: FontWeight.w700,
+                                      color: context.clrDanger,
+                                    ),
+                                  ),
+                                ],
+                                if (task.hasReminder && !task.isCompleted) ...[
+                                  const SizedBox(width: 6),
+                                  Icon(
+                                    Icons.notifications_outlined,
+                                    size: 13,
+                                    color: context.clrPrimary,
+                                  ),
+                                ],
+                                if (task.recurrence != TaskRecurrence.none &&
+                                    !task.isCompleted) ...[
+                                  const SizedBox(width: 4),
+                                  Icon(
+                                    Icons.repeat_rounded,
+                                    size: 13,
+                                    color: context.clrTextSecondary,
+                                  ),
+                                ],
+                              ],
+                            ),
+                            const SizedBox(height: 10),
+                            Wrap(
+                              spacing: 8,
+                              runSpacing: 6,
+                              children: [
+                                _MetaPill(
+                                  label: task.category.label,
+                                  icon: catIcon,
+                                  bg: context.clrPrimarySoft,
+                                  fg: context.clrPrimary,
+                                  dimmed: task.isCompleted,
+                                ),
+                                _MetaPill(
+                                  label: task.priority.label,
+                                  icon: pStyle.icon,
+                                  bg: pStyle.bg,
+                                  fg: pStyle.fg,
+                                  dimmed: task.isCompleted,
+                                ),
+                              ],
                             ),
                           ],
                         ),
-                        _PriorityBadge(
-                          priority: task.priority,
-                          dimmed: task.isCompleted,
+                      ),
+
+                      // ── Overflow menu ───────────────────────────────────
+                      PopupMenuButton<String>(
+                        tooltip: 'Task actions',
+                        icon: Icon(
+                          Icons.more_horiz_rounded,
+                          size: 22,
+                          color: context.clrTextSecondary,
                         ),
-                        _CategoryChip(
-                          label: task.category.label,
-                          dimmed: task.isCompleted,
-                        ),
-                        if (isOverdue)
-                          Text(
-                            'Overdue',
-                            style: TextStyle(
-                              fontSize: 11,
-                              fontWeight: FontWeight.w700,
-                              color: context.clrDanger,
+                        color: context.clrSurface,
+                        onSelected: (value) {
+                          switch (value) {
+                            case 'complete':
+                              widget.onToggle();
+                            case 'reschedule':
+                              widget.onReschedule();
+                            case 'delete':
+                              _confirmDelete();
+                          }
+                        },
+                        itemBuilder: (context) => [
+                          if (!task.isCompleted)
+                            const PopupMenuItem(
+                              value: 'complete',
+                              child: ListTile(
+                                dense: true,
+                                contentPadding: EdgeInsets.zero,
+                                leading: Icon(Icons.check_rounded),
+                                title: Text('Complete'),
+                              ),
+                            ),
+                          const PopupMenuItem(
+                            value: 'reschedule',
+                            child: ListTile(
+                              dense: true,
+                              contentPadding: EdgeInsets.zero,
+                              leading: Icon(Icons.event_outlined),
+                              title: Text('Reschedule'),
                             ),
                           ),
-                        if (task.hasReminder && !task.isCompleted)
-                          Icon(
-                            Icons.notifications_outlined,
-                            size: 12,
-                            color: context.clrPrimary,
-                          ),
-                        if (task.recurrence != TaskRecurrence.none &&
-                            !task.isCompleted)
-                          Icon(
-                            Icons.repeat_rounded,
-                            size: 12,
-                            color: context.clrTextSecondary,
-                          ),
-                      ],
-                    ),
-                  ],
-                ),
-              ),
-
-              // ── Overflow menu (desktop / keyboard / a11y path) ──────────
-              PopupMenuButton<String>(
-                tooltip: 'Task actions',
-                icon: Icon(
-                  Icons.more_vert_rounded,
-                  size: 20,
-                  color: context.clrTextMuted,
-                ),
-                color: context.clrSurface,
-                onSelected: (value) {
-                  switch (value) {
-                    case 'complete':
-                      widget.onToggle();
-                    case 'reschedule':
-                      widget.onReschedule();
-                    case 'delete':
-                      _confirmDelete();
-                  }
-                },
-                itemBuilder: (context) => [
-                  if (!task.isCompleted)
-                    const PopupMenuItem(
-                      value: 'complete',
-                      child: ListTile(
-                        dense: true,
-                        contentPadding: EdgeInsets.zero,
-                        leading: Icon(Icons.check_rounded),
-                        title: Text('Complete'),
+                          if (widget.onDelete != null)
+                            const PopupMenuItem(
+                              value: 'delete',
+                              child: ListTile(
+                                dense: true,
+                                contentPadding: EdgeInsets.zero,
+                                leading: Icon(Icons.delete_outline_rounded),
+                                title: Text('Delete'),
+                              ),
+                            ),
+                        ],
                       ),
-                    ),
-                  const PopupMenuItem(
-                    value: 'reschedule',
-                    child: ListTile(
-                      dense: true,
-                      contentPadding: EdgeInsets.zero,
-                      leading: Icon(Icons.event_outlined),
-                      title: Text('Reschedule'),
-                    ),
+                    ],
                   ),
-                  if (widget.onDelete != null)
-                    const PopupMenuItem(
-                      value: 'delete',
-                      child: ListTile(
-                        dense: true,
-                        contentPadding: EdgeInsets.zero,
-                        leading: Icon(Icons.delete_outline_rounded),
-                        title: Text('Delete'),
-                      ),
-                    ),
-                ],
+                ),
               ),
             ],
           ),
@@ -449,59 +518,48 @@ class _SwipeAction extends StatelessWidget {
   }
 }
 
-// ── Priority badge ────────────────────────────────────────────────────────
+// ── Metadata pill chip ────────────────────────────────────────────────────
 
-class _PriorityBadge extends StatelessWidget {
-  const _PriorityBadge({required this.priority, required this.dimmed});
-  final TaskPriority priority;
-  final bool dimmed;
+class _MetaPill extends StatelessWidget {
+  const _MetaPill({
+    required this.label,
+    required this.icon,
+    required this.bg,
+    required this.fg,
+    required this.dimmed,
+  });
 
-  @override
-  Widget build(BuildContext context) {
-    final colour = dimmed ? context.clrTextMuted : priority.staticColor;
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Container(
-          width: 7,
-          height: 7,
-          decoration: BoxDecoration(color: colour, shape: BoxShape.circle),
-        ),
-        const SizedBox(width: 3),
-        Text(
-          priority.label,
-          style: TextStyle(
-            fontSize: 12,
-            color: dimmed ? context.clrTextMuted : context.clrTextSecondary,
-          ),
-        ),
-      ],
-    );
-  }
-}
-
-// ── Category chip ─────────────────────────────────────────────────────────
-
-class _CategoryChip extends StatelessWidget {
-  const _CategoryChip({required this.label, required this.dimmed});
   final String label;
+  final IconData icon;
+  final Color bg;
+  final Color fg;
   final bool dimmed;
 
   @override
   Widget build(BuildContext context) {
+    final effectiveBg = dimmed ? context.clrSurfaceSubtle : bg;
+    final effectiveFg = dimmed ? context.clrTextMuted : fg;
+
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
       decoration: BoxDecoration(
-        color: context.clrSurfaceSubtle,
-        borderRadius: BorderRadius.circular(4),
+        color: effectiveBg,
+        borderRadius: BorderRadius.circular(8),
       ),
-      child: Text(
-        label,
-        style: TextStyle(
-          fontSize: 11,
-          fontWeight: FontWeight.w500,
-          color: dimmed ? context.clrTextMuted : context.clrTextSecondary,
-        ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 14, color: effectiveFg),
+          const SizedBox(width: 4),
+          Text(
+            label,
+            style: TextStyle(
+              fontSize: 12.5,
+              fontWeight: FontWeight.w600,
+              color: effectiveFg,
+            ),
+          ),
+        ],
       ),
     );
   }

@@ -9,12 +9,35 @@ import 'excel_io_stub.dart'
     if (dart.library.js_interop) 'excel_io_web.dart'
     if (dart.library.io) 'excel_io_mobile.dart';
 
+class ExcelSkippedRow {
+  const ExcelSkippedRow({
+    required this.rowNumber,
+    required this.reason,
+  });
+
+  /// 1-based Excel row number.
+  final int rowNumber;
+  final String reason;
+}
+
+class ExcelImportResult {
+  const ExcelImportResult({
+    required this.tasks,
+    this.skippedRows = const [],
+  });
+
+  final List<TodoTask> tasks;
+  final List<ExcelSkippedRow> skippedRows;
+}
+
 class ExcelService {
   ExcelService._();
 
   static const String _sheetName = 'DPS TODO';
 
-  static Future<String> exportTasks(List<TodoTask> tasks) async {
+  /// Encodes [tasks] into `.xlsx` bytes, including a `Task ID` column so
+  /// re-importing updates/skips existing tasks instead of duplicating them.
+  static Uint8List encodeTasksToBytes(List<TodoTask> tasks) {
     final excel = Excel.createExcel();
     final defaultSheet = excel.getDefaultSheet();
     if (defaultSheet != null && defaultSheet != _sheetName) {
@@ -33,6 +56,7 @@ class ExcelService {
       TextCellValue('Reminder'),
       TextCellValue('Repeat'),
       TextCellValue('Original Due Date'),
+      TextCellValue('Task ID'),
     ]);
 
     final dateFmt = DateFormat('yyyy-MM-dd');
@@ -50,6 +74,7 @@ class ExcelService {
         TextCellValue(task.reminder.label),
         TextCellValue(task.recurrence.label),
         TextCellValue(dateFmt.format(task.originalDueDate)),
+        TextCellValue(task.id),
       ]);
     }
 
@@ -57,15 +82,16 @@ class ExcelService {
     if (encoded == null) {
       throw Exception('Could not generate Excel file.');
     }
-
-    final stamp = DateFormat('yyyyMMdd_HHmm').format(DateTime.now());
-    return saveAndShareExcel(
-      Uint8List.fromList(encoded),
-      'dps_todo_$stamp.xlsx',
-    );
+    return Uint8List.fromList(encoded);
   }
 
-  static Future<List<TodoTask>?> importTasks(DateTime now) async {
+  static Future<String> exportTasks(List<TodoTask> tasks) async {
+    final bytes = encodeTasksToBytes(tasks);
+    final stamp = DateFormat('yyyyMMdd_HHmm').format(DateTime.now());
+    return saveAndShareExcel(bytes, 'dps_todo_$stamp.xlsx');
+  }
+
+  static Future<ExcelImportResult?> importTasks(DateTime now) async {
     final result = await FilePicker.platform.pickFiles(
       type: FileType.custom,
       allowedExtensions: const ['xlsx'],
@@ -73,7 +99,13 @@ class ExcelService {
     if (result == null || result.files.isEmpty) return null;
 
     final bytes = await result.files.first.xFile.readAsBytes();
+    return parseExcelBytes(bytes, now);
+  }
 
+  /// Parses `.xlsx` bytes into tasks and reports any skipped rows.
+  /// Supports both newer exports with a `Task ID` column and older exports
+  /// without it, as well as native Excel date/time cell values.
+  static ExcelImportResult parseExcelBytes(Uint8List bytes, DateTime now) {
     final excel = Excel.decodeBytes(bytes);
     if (excel.tables.isEmpty) {
       throw Exception('The selected Excel file has no sheets.');
@@ -81,36 +113,133 @@ class ExcelService {
 
     final sheet = excel.tables.values.first;
     final imported = <TodoTask>[];
+    final skipped = <ExcelSkippedRow>[];
 
-    for (var i = 0; i < sheet.rows.length; i++) {
+    if (sheet.rows.isEmpty) {
+      return const ExcelImportResult(tasks: [], skippedRows: []);
+    }
+
+    // Detect header row and map column names to indices.
+    final firstRow = sheet.rows.first;
+    final headerMap = <String, int>{};
+    var hasHeader = false;
+    if (firstRow.isNotEmpty) {
+      final firstCell = _cellText(firstRow, 0).trim().toLowerCase();
+      if (firstCell == 'title') {
+        hasHeader = true;
+        for (var c = 0; c < firstRow.length; c++) {
+          final label = _cellText(firstRow, c).trim().toLowerCase();
+          if (label.isNotEmpty) {
+            headerMap[label] = c;
+          }
+        }
+      }
+    }
+
+    int colIndex(String headerName, int fallback) =>
+        hasHeader ? (headerMap[headerName] ?? -1) : fallback;
+
+    final titleIdx = colIndex('title', 0);
+    final dateIdx = colIndex('due date', 1);
+    final timeIdx = colIndex('time', 2);
+    final priorityIdx = colIndex('priority', 3);
+    final categoryIdx = colIndex('category', 4);
+    final statusIdx = colIndex('status', 5);
+    final descIdx = colIndex('description', 6);
+    final reminderIdx = colIndex('reminder', 7);
+    final repeatIdx = colIndex('repeat', 8);
+    final origDateIdx = colIndex('original due date', 9);
+    final idIdx = colIndex('task id', hasHeader ? -1 : 10);
+
+    final startRow = hasHeader ? 1 : 0;
+
+    for (var i = startRow; i < sheet.rows.length; i++) {
       final row = sheet.rows[i];
       if (row.isEmpty) continue;
 
-      final title = _cellText(row, 0).trim();
-      if (title.isEmpty) continue;
-      if (i == 0 && title.toLowerCase() == 'title') continue;
+      final rowHasAnyValue = row.any(
+        (cell) => cell?.value != null && cell!.value.toString().trim().isNotEmpty,
+      );
+      if (!rowHasAnyValue) continue;
 
-      final dateStr = _cellText(row, 1).trim();
-      final timeStr = _cellText(row, 2).trim();
-      final priorityStr = _cellText(row, 3).trim();
-      final categoryStr = _cellText(row, 4).trim();
-      final statusStr = _cellText(row, 5).trim();
-      final description = _cellText(row, 6).trim();
-      final reminderStr = _cellText(row, 7).trim();
-      final repeatStr = _cellText(row, 8).trim();
-      final origDateStr = _cellText(row, 9).trim();
+      final title = _cellText(row, titleIdx).trim();
+      if (title.isEmpty) {
+        skipped.add(
+          ExcelSkippedRow(rowNumber: i + 1, reason: 'Missing title'),
+        );
+        continue;
+      }
 
-      final dueDate = _parseDateTime(dateStr, timeStr, now);
-      final origDate = origDateStr.isNotEmpty
-          ? _parseDateTime(origDateStr, timeStr, dueDate)
-          : dueDate;
+      final dateCell = _cellAt(row, dateIdx);
+      final timeCell = _cellAt(row, timeIdx);
+      final origDateCell = _cellAt(row, origDateIdx);
+
+      final parsedDate = _parseDateCell(dateCell);
+      final rawDateText = _cellText(row, dateIdx).trim();
+      if (rawDateText.isNotEmpty && parsedDate == null) {
+        skipped.add(
+          ExcelSkippedRow(
+            rowNumber: i + 1,
+            reason: 'Unreadable due date "$rawDateText"',
+          ),
+        );
+        continue;
+      }
+
+      final parsedTime = _parseTimeCell(timeCell, dateCell);
+      final hour = parsedTime?.hour ?? 9;
+      final minute = parsedTime?.minute ?? 0;
+
+      final baseDate = parsedDate ?? dateOnly(now);
+      final dueDate = DateTime(
+        baseDate.year,
+        baseDate.month,
+        baseDate.day,
+        hour.clamp(0, 23),
+        minute.clamp(0, 59),
+      );
+
+      DateTime origDate = dueDate;
+      final rawOrigDateText = _cellText(row, origDateIdx).trim();
+      if (rawOrigDateText.isNotEmpty) {
+        final parsedOrig = _parseDateCell(origDateCell);
+        if (parsedOrig != null) {
+          origDate = DateTime(
+            parsedOrig.year,
+            parsedOrig.month,
+            parsedOrig.day,
+            hour.clamp(0, 23),
+            minute.clamp(0, 59),
+          );
+        } else {
+          skipped.add(
+            ExcelSkippedRow(
+              rowNumber: i + 1,
+              reason: 'Unreadable original due date "$rawOrigDateText"',
+            ),
+          );
+          continue;
+        }
+      }
+
+      final priorityStr = _cellText(row, priorityIdx).trim();
+      final categoryStr = _cellText(row, categoryIdx).trim();
+      final statusStr = _cellText(row, statusIdx).trim();
+      final description = _cellText(row, descIdx).trim();
+      final reminderStr = _cellText(row, reminderIdx).trim();
+      final repeatStr = _cellText(row, repeatIdx).trim();
+      final existingId = _cellText(row, idIdx).trim();
 
       final isCompleted = statusStr.toLowerCase() == 'completed';
+      final recurrence = _parseRecurrence(repeatStr);
       final dateLabel = DateFormat('MMM d, yyyy').format(dueDate);
+      final id = existingId.isNotEmpty
+          ? existingId
+          : generateTaskId();
 
       imported.add(
         TodoTask(
-          id: '${now.microsecondsSinceEpoch}_imp_$i',
+          id: id,
           title: title,
           dueDate: dueDate,
           originalDueDate: origDate,
@@ -120,7 +249,9 @@ class ExcelService {
           completedAt: isCompleted ? now : null,
           description: description,
           reminder: _parseReminder(reminderStr),
-          recurrence: _parseRecurrence(repeatStr),
+          recurrence: recurrence,
+          recurrenceAnchorDay:
+              recurrence == TaskRecurrence.monthly ? origDate.day : null,
           history: [
             TaskHistoryEntry(
               timestamp: now,
@@ -131,48 +262,139 @@ class ExcelService {
       );
     }
 
-    return imported;
+    return ExcelImportResult(tasks: imported, skippedRows: skipped);
+  }
+
+  static Data? _cellAt(List<Data?> row, int index) {
+    if (index < 0 || index >= row.length) return null;
+    return row[index];
   }
 
   static String _cellText(List<Data?> row, int index) {
-    if (index >= row.length) return '';
-    final val = row[index]?.value;
+    final val = _cellAt(row, index)?.value;
     if (val == null) return '';
     return val.toString();
   }
 
-  static DateTime _parseDateTime(
-    String dateStr,
-    String timeStr,
-    DateTime fallback,
+  /// Parses an Excel date cell value (native date/datetime, numeric Excel
+  /// serial date, or common text date formats). Returns null if unreadable.
+  static DateTime? _parseDateCell(Data? cell) {
+    final val = cell?.value;
+    if (val == null) return null;
+
+    if (val is DateCellValue) {
+      return DateTime(val.year, val.month, val.day);
+    }
+    if (val is DateTimeCellValue) {
+      return DateTime(val.year, val.month, val.day);
+    }
+    if (val is DoubleCellValue) {
+      return _fromExcelSerialDate(val.value);
+    }
+    if (val is IntCellValue) {
+      return _fromExcelSerialDate(val.value.toDouble());
+    }
+
+    final text = val.toString().trim();
+    if (text.isEmpty) return null;
+
+    final iso = DateTime.tryParse(text);
+    if (iso != null) return dateOnly(iso);
+
+    // Common numeric serial stored as text.
+    final asNumber = double.tryParse(text);
+    if (asNumber != null && asNumber >= 1) {
+      return _fromExcelSerialDate(asNumber);
+    }
+
+    // Try common slash/dash formats: yyyy/MM/dd, dd/MM/yyyy, dd-MM-yyyy.
+    final slashFormats = [
+      DateFormat('yyyy/MM/dd'),
+      DateFormat('dd/MM/yyyy'),
+      DateFormat('dd-MM-yyyy'),
+      DateFormat('MM/dd/yyyy'),
+      DateFormat('MMM d, yyyy'),
+    ];
+    for (final fmt in slashFormats) {
+      try {
+        return dateOnly(fmt.parseStrict(text));
+      } catch (_) {
+        // Try next format.
+      }
+    }
+
+    return null;
+  }
+
+  static DateTime? _fromExcelSerialDate(double serial) {
+    if (serial < 1 || serial > 2958465) return null;
+    final days = serial.floor();
+    // Excel epoch is 1899-12-30 (accounting for the 1900 leap-year bug).
+    return DateTime(1899, 12, 30).add(Duration(days: days));
+  }
+
+  /// Parses an Excel time cell value (native time/datetime, fractional day
+  /// serial, or text such as `14:30` or `2:30 PM`).
+  static ({int hour, int minute})? _parseTimeCell(
+    Data? timeCell,
+    Data? dateCell,
   ) {
-    DateTime base = dateOnly(fallback);
-    if (dateStr.isNotEmpty) {
-      final parsed = DateTime.tryParse(dateStr);
-      if (parsed != null) {
-        base = dateOnly(parsed);
+    final val = timeCell?.value;
+    if (val is TimeCellValue) {
+      return (hour: val.hour, minute: val.minute);
+    }
+    if (val is DateTimeCellValue) {
+      return (hour: val.hour, minute: val.minute);
+    }
+    if (val is DoubleCellValue) {
+      return _fromExcelFraction(val.value);
+    }
+
+    if (val != null) {
+      final text = val.toString().trim();
+      if (text.isNotEmpty) {
+        final match = RegExp(
+          r'^(\d{1,2}):(\d{2})(?::\d{2})?\s*(am|pm)?$',
+          caseSensitive: false,
+        ).firstMatch(text);
+        if (match != null) {
+          var hour = int.parse(match.group(1)!);
+          final minute = int.parse(match.group(2)!);
+          final ampm = match.group(3)?.toLowerCase();
+          if (ampm == 'pm' && hour < 12) hour += 12;
+          if (ampm == 'am' && hour == 12) hour = 0;
+          if (hour >= 0 && hour <= 23 && minute >= 0 && minute <= 59) {
+            return (hour: hour, minute: minute);
+          }
+        }
+        final asNumber = double.tryParse(text);
+        if (asNumber != null && asNumber >= 0 && asNumber < 1) {
+          return _fromExcelFraction(asNumber);
+        }
       }
     }
 
-    var hour = 9;
-    var minute = 0;
-    if (timeStr.isNotEmpty) {
-      final parts = timeStr.split(':');
-      if (parts.length >= 2) {
-        hour = int.tryParse(parts[0].trim()) ?? 9;
-        minute = int.tryParse(parts[1].replaceAll(RegExp(r'[^0-9]'), '')) ?? 0;
-        if (timeStr.toLowerCase().contains('pm') && hour < 12) hour += 12;
-        if (timeStr.toLowerCase().contains('am') && hour == 12) hour = 0;
-      }
+    // Fall back to time embedded in a DateTimeCellValue or fractional serial
+    // in the date column when the time column is blank.
+    final dateVal = dateCell?.value;
+    if (dateVal is DateTimeCellValue) {
+      return (hour: dateVal.hour, minute: dateVal.minute);
+    }
+    if (dateVal is DoubleCellValue) {
+      final frac = dateVal.value - dateVal.value.floor();
+      if (frac > 0) return _fromExcelFraction(frac);
     }
 
-    return DateTime(
-      base.year,
-      base.month,
-      base.day,
-      hour.clamp(0, 23),
-      minute.clamp(0, 59),
-    );
+    return null;
+  }
+
+  static ({int hour, int minute})? _fromExcelFraction(double value) {
+    final frac = value - value.floor();
+    if (frac < 0 || frac >= 1) return null;
+    final totalMinutes = (frac * 24 * 60).round();
+    final hour = (totalMinutes ~/ 60) % 24;
+    final minute = totalMinutes % 60;
+    return (hour: hour, minute: minute);
   }
 
   static TaskPriority _parsePriority(String raw) {

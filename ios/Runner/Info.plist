@@ -24,6 +24,10 @@
 	<string>????</string>
 	<key>CFBundleVersion</key>
 	<string>$(FLUTTER_BUILD_NUMBER)</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>DPS TODO uses the microphone so you can create tasks by voice.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>DPS TODO uses speech recognition to convert your voice into task details.</string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>UIApplicationSceneManifest</key>

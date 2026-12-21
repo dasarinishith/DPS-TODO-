@@ -1,8 +1,9 @@
-﻿import 'package:dps_todo/main.dart';
+import 'package:dps_todo/main.dart';
 import 'package:dps_todo/models/task.dart';
 import 'package:dps_todo/services/notification_service.dart';
 import 'package:dps_todo/state/task_store.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -14,6 +15,7 @@ void main() {
 
   Future<TaskStore> createStore({bool withYesterdayTasks = false}) async {
     SharedPreferences.setMockInitialValues({});
+    FlutterSecureStorage.setMockInitialValues({});
     final prefs = await SharedPreferences.getInstance();
     final store = TaskStore(
       prefs: prefs,
@@ -88,7 +90,7 @@ void main() {
     await tester.pumpAndSettle();
 
     await tester.enterText(
-      find.widgetWithText(TextFormField, 'Task name'),
+      find.widgetWithText(TextFormField, 'What needs to be done?'),
       'Call accountant',
     );
     await tester.tap(find.widgetWithText(FilledButton, 'Add Task'));
@@ -643,6 +645,7 @@ void main() {
       'TaskStore: monthly recurrence handles month-end correctly (Jan 31 -> Feb)',
       () async {
     SharedPreferences.setMockInitialValues({});
+    FlutterSecureStorage.setMockInitialValues({});
     final prefs = await SharedPreferences.getInstance();
     final store = TaskStore(prefs: prefs, nowProvider: () => fixedNow);
     await store.load();
