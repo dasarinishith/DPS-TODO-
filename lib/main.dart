@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -13,18 +14,15 @@ Future<void> main() async {
   final store = TaskStore(prefs: prefs);
   try {
     await store.load();
-  } catch (e) {
-    debugPrint('Failed to load tasks on startup: $e');
+  } catch (_) {
+    if (kDebugMode) debugPrint('Failed to load local data.');
   }
 
   runApp(DpsTodoApp(store: store));
 }
 
 class DpsTodoApp extends StatelessWidget {
-  const DpsTodoApp({
-    super.key,
-    required this.store,
-  });
+  const DpsTodoApp({super.key, required this.store});
 
   final TaskStore store;
 

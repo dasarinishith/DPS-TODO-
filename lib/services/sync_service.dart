@@ -60,10 +60,11 @@ class SyncResult {
 }
 
 /// HTTP POST transport returning decoded JSON. Injectable for unit tests.
-typedef SyncTransport = Future<Map<String, dynamic>> Function(
-  Uri uri,
-  Map<String, dynamic> payload,
-);
+typedef SyncTransport =
+    Future<Map<String, dynamic>> Function(
+      Uri uri,
+      Map<String, dynamic> payload,
+    );
 
 /// Handles Google Apps Script Web App sync with persistent offline queue,
 /// batched pushes, cursor-based pulls, exponential backoff retries, and
@@ -77,20 +78,19 @@ class SyncService extends ChangeNotifier {
     this.batchSize = 100,
     this.pullLimit = 500,
     this.maxRetries = 3,
-  })  : _prefs = prefs,
-        _tokenStore = tokenStore ?? const SecureSyncTokenStore(),
-        _transport = transport ?? _defaultHttpTransport,
-        _delayFn = delayFn ?? Future<void>.delayed;
+  }) : _prefs = prefs,
+       _tokenStore = tokenStore ?? const SecureSyncTokenStore(),
+       _transport = transport ?? _defaultHttpTransport,
+       _delayFn = delayFn ?? Future<void>.delayed;
 
   static const String _urlKey = 'dps_todo_sync_url';
   static const String _cursorKey = 'dps_todo_sync_cursor';
   static const String _lastSyncedKey = 'dps_todo_sync_last_at';
   static const String _queueKey = 'dps_todo_sync_queue_v1';
-
-  /// Optional build-time defaults supplied via `--dart-define` or
-  /// `--dart-define-from-file=sync_config.json` so secrets are never committed.
-  static const String _envSyncUrl = String.fromEnvironment('DPS_SYNC_URL');
-  static const String _envSyncToken = String.fromEnvironment('DPS_SYNC_TOKEN');
+  static const Set<String> _appsScriptHosts = {
+    'script.google.com',
+    'script.googleusercontent.com',
+  };
 
   final SharedPreferences? _prefs;
   final SyncTokenStore _tokenStore;
@@ -114,7 +114,7 @@ class SyncService extends ChangeNotifier {
   // ── Getters ──────────────────────────────────────────────────────────────
   String get webAppUrl => _webAppUrl;
   bool get hasToken => _cachedToken != null && _cachedToken!.trim().isNotEmpty;
-  bool get isConfigured => _webAppUrl.trim().isNotEmpty && hasToken;
+  bool get isConfigured => isValidWebAppUrl(_webAppUrl) && hasToken;
   int get lastCursor => _lastCursor;
   DateTime? get lastSyncedAt => _lastSyncedAt;
   int get pendingCount => _pendingIds.length;
@@ -122,6 +122,17 @@ class SyncService extends ChangeNotifier {
   SyncStatus get status => _status;
   String? get lastError => _lastError;
   bool get isSyncing => _inFlight;
+
+  static bool isValidWebAppUrl(String value) {
+    final uri = Uri.tryParse(value.trim());
+    return uri != null &&
+        uri.scheme == 'https' &&
+        uri.host == 'script.google.com' &&
+        (uri.port == 443) &&
+        uri.userInfo.isEmpty &&
+        !uri.hasQuery &&
+        !uri.hasFragment;
+  }
 
   Future<void> loadConfig() async {
     if (_loaded) return;
@@ -143,15 +154,6 @@ class SyncService extends ChangeNotifier {
       _cachedToken = null;
     }
 
-    // Fall back to build-time defaults when nothing is saved locally yet.
-    if (_webAppUrl.trim().isEmpty && _envSyncUrl.trim().isNotEmpty) {
-      _webAppUrl = _envSyncUrl.trim();
-    }
-    if ((_cachedToken == null || _cachedToken!.trim().isEmpty) &&
-        _envSyncToken.trim().isNotEmpty) {
-      _cachedToken = _envSyncToken.trim();
-    }
-
     _status = isConfigured ? SyncStatus.idle : SyncStatus.unconfigured;
     notifyListeners();
   }
@@ -162,6 +164,11 @@ class SyncService extends ChangeNotifier {
     Iterable<String>? initialTaskIds,
   }) async {
     final trimmedUrl = url.trim();
+    if (trimmedUrl.isNotEmpty && !isValidWebAppUrl(trimmedUrl)) {
+      throw const FormatException(
+        'Enter a valid HTTPS Google Apps Script URL.',
+      );
+    }
     _webAppUrl = trimmedUrl;
     await _prefs?.setString(_urlKey, trimmedUrl);
 
@@ -233,10 +240,10 @@ class SyncService extends ChangeNotifier {
     }
 
     final uri = Uri.tryParse(_webAppUrl);
-    if (uri == null || !uri.hasScheme || uri.host.isEmpty) {
+    if (uri == null || !isValidWebAppUrl(_webAppUrl)) {
       return const SyncResult(
         ok: false,
-        errorMessage: 'Invalid Web App URL.',
+        errorMessage: 'Enter a valid HTTPS Google Apps Script URL.',
       );
     }
 
@@ -248,9 +255,9 @@ class SyncService extends ChangeNotifier {
       if (response['ok'] == true) {
         return const SyncResult(ok: true);
       }
-      return SyncResult(
+      return const SyncResult(
         ok: false,
-        errorMessage: response['error']?.toString() ?? 'Connection rejected.',
+        errorMessage: 'Connection rejected. Check your sync settings.',
       );
     } catch (e) {
       return SyncResult(ok: false, errorMessage: _friendlyError(e));
@@ -294,9 +301,9 @@ class SyncService extends ChangeNotifier {
     required DateTime Function() nowProvider,
   }) async {
     final uri = Uri.tryParse(_webAppUrl);
-    if (uri == null || !uri.hasScheme || uri.host.isEmpty) {
+    if (uri == null || !isValidWebAppUrl(_webAppUrl)) {
       _status = SyncStatus.error;
-      _lastError = 'Invalid Web App URL.';
+      _lastError = 'Enter a valid HTTPS Google Apps Script URL.';
       notifyListeners();
       return SyncResult(ok: false, errorMessage: _lastError);
     }
@@ -513,11 +520,7 @@ class SyncService extends ChangeNotifier {
     if (_looksOffline(error)) {
       return 'Offline — changes are queued and will sync when back online.';
     }
-    final msg = error.toString();
-    if (msg.contains('Unauthorized')) {
-      return 'Unauthorized — check your sync token in Settings.';
-    }
-    return msg;
+    return 'Sync failed. Check your sync settings and try again.';
   }
 
   /// Default HTTP POST transport that:
@@ -528,57 +531,60 @@ class SyncService extends ChangeNotifier {
     Uri uri,
     Map<String, dynamic> payload,
   ) async {
+    if (!isValidWebAppUrl(uri.toString())) {
+      throw const FormatException('Invalid sync endpoint.');
+    }
+    if (kIsWeb) {
+      throw UnsupportedError(
+        'Secure redirect validation is unavailable on this platform.',
+      );
+    }
+
     final client = http.Client();
     try {
       http.Response response;
-      if (kIsWeb) {
-        // On Web, browsers cannot expose 302 Location headers to fetch().
-        // Let the browser follow Apps Script's redirect natively; using
-        // text/plain avoids CORS preflight OPTIONS requests.
-        response = await client
-            .post(
-              uri,
-              headers: const {'Content-Type': 'text/plain;charset=utf-8'},
-              body: jsonEncode(payload),
-            )
-            .timeout(const Duration(seconds: 30));
-      } else {
-        final request = http.Request('POST', uri)
-          ..followRedirects = false
-          ..headers['Content-Type'] = 'text/plain;charset=utf-8'
-          ..body = jsonEncode(payload);
+      final request = http.Request('POST', uri)
+        ..followRedirects = false
+        ..headers['Content-Type'] = 'text/plain;charset=utf-8'
+        ..body = jsonEncode(payload);
 
-        var streamed = await client.send(request).timeout(
-              const Duration(seconds: 30),
-            );
-        response = await http.Response.fromStream(streamed);
+      var streamed = await client
+          .send(request)
+          .timeout(const Duration(seconds: 30));
+      response = await http.Response.fromStream(streamed);
 
-        var redirects = 0;
-        while ((response.statusCode == 301 ||
-                response.statusCode == 302 ||
-                response.statusCode == 303 ||
-                response.statusCode == 307 ||
-                response.statusCode == 308) &&
-            redirects < 5) {
-          final location = response.headers['location'];
-          if (location == null || location.isEmpty) break;
-          final nextUri = uri.resolve(location);
-          if (response.statusCode == 307 || response.statusCode == 308) {
-            final redirReq = http.Request('POST', nextUri)
-              ..followRedirects = false
-              ..headers['Content-Type'] = 'text/plain;charset=utf-8'
-              ..body = jsonEncode(payload);
-            streamed = await client.send(redirReq).timeout(
-                  const Duration(seconds: 30),
-                );
-            response = await http.Response.fromStream(streamed);
-          } else {
-            response = await client.get(nextUri).timeout(
-                  const Duration(seconds: 30),
-                );
-          }
-          redirects++;
+      var currentUri = uri;
+      var redirects = 0;
+      while (response.statusCode == 301 ||
+          response.statusCode == 302 ||
+          response.statusCode == 303 ||
+          response.statusCode == 307 ||
+          response.statusCode == 308) {
+        if (response.statusCode == 307 || response.statusCode == 308) {
+          throw const FormatException('Unexpected sync redirect.');
         }
+        if (redirects >= 5) {
+          throw const FormatException('Too many sync redirects.');
+        }
+        final location = response.headers['location'];
+        if (location == null || location.isEmpty) {
+          throw const FormatException('Invalid sync redirect.');
+        }
+        final nextUri = currentUri.resolve(location);
+        if (nextUri.scheme != 'https' ||
+            !_appsScriptHosts.contains(nextUri.host) ||
+            nextUri.port != 443 ||
+            nextUri.userInfo.isNotEmpty) {
+          throw const FormatException('Invalid sync redirect.');
+        }
+        currentUri = nextUri;
+        final redirectRequest = http.Request('GET', nextUri)
+          ..followRedirects = false;
+        streamed = await client
+            .send(redirectRequest)
+            .timeout(const Duration(seconds: 30));
+        response = await http.Response.fromStream(streamed);
+        redirects++;
       }
 
       if (response.statusCode < 200 || response.statusCode >= 300) {

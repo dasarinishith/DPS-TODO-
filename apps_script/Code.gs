@@ -24,6 +24,10 @@ var SHEET_SUMMARY = 'Summary';
 var SHEET_META = 'Meta';
 var SCHEMA_VERSION = 1;
 var DEFAULT_PULL_LIMIT = 500;
+var MAX_REQUEST_BYTES = 1000000;
+var MAX_PUSH_BATCH_SIZE = 100;
+var MAX_PULL_LIMIT = 500;
+var MAX_HISTORY_ENTRIES = 1000;
 var LOCK_TIMEOUT_MS = 30000;
 
 var DELETED_HEADERS = ['id', 'deletedAt', 'updatedAt', 'serverSeq'];
@@ -200,33 +204,121 @@ function doGet() {
 }
 
 function doPost(e) {
-  var body;
   try {
-    var raw = e && e.postData && e.postData.contents ? e.postData.contents : '';
-    body = JSON.parse(raw);
+    return _doPost_(e);
   } catch (err) {
-    return _jsonResponse_({ ok: false, error: 'Invalid JSON payload.' });
+    return _jsonResponse_({ ok: false, error: 'Request failed.' });
+  }
+}
+
+function _doPost_(e) {
+  var body;
+  var raw = e && e.postData && e.postData.contents ? e.postData.contents : '';
+  if (Utilities.newBlob(raw).getBytes().length > MAX_REQUEST_BYTES) {
+    return _jsonResponse_({ ok: false, error: 'Invalid request.' });
+  }
+  try {
+    body = JSON.parse(raw);
+  } catch (_) {
+    return _jsonResponse_({ ok: false, error: 'Invalid request.' });
   }
 
-  if (!_isAuthorized_(body && body.token)) {
-    return _jsonResponse_({ ok: false, error: 'Unauthorized.' });
+  if (!body || typeof body !== 'object' || Array.isArray(body) ||
+      typeof body.action !== 'string' || typeof body.token !== 'string') {
+    return _jsonResponse_({ ok: false, error: 'Invalid request.' });
+  }
+  if (!_isAuthorized_(body.token)) {
+    return _jsonResponse_({ ok: false, error: 'Request rejected.' });
   }
 
-  var action = String((body && body.action) || '').toLowerCase();
+  var action = body.action.toLowerCase();
   if (action === 'ping') {
     return _handlePing_();
   }
   if (action === 'push') {
+    if (!Array.isArray(body.tasks) ||
+        body.tasks.length > MAX_PUSH_BATCH_SIZE ||
+        !body.tasks.every(_isValidTask_)) {
+      return _jsonResponse_({ ok: false, error: 'Invalid request.' });
+    }
     return _handlePush_(body.tasks);
   }
   if (action === 'pull') {
+    if (typeof body.sinceCursor !== 'number' ||
+        !isFinite(body.sinceCursor) ||
+        body.sinceCursor < 0 ||
+        Math.floor(body.sinceCursor) !== body.sinceCursor ||
+        typeof body.limit !== 'number' ||
+        !isFinite(body.limit) ||
+        body.limit < 1 ||
+        body.limit > MAX_PULL_LIMIT ||
+        Math.floor(body.limit) !== body.limit) {
+      return _jsonResponse_({ ok: false, error: 'Invalid request.' });
+    }
     return _handlePull_(body.sinceCursor, body.limit);
   }
 
-  return _jsonResponse_({
-    ok: false,
-    error: 'Unknown action. Expected ping, push, or pull.',
-  });
+  return _jsonResponse_({ ok: false, error: 'Invalid request.' });
+}
+
+function _isBoundedString_(value, maxLength, required, allowEmpty) {
+  if (value === null || value === undefined) return !required;
+  return typeof value === 'string' &&
+    value.length <= maxLength &&
+    (allowEmpty || value.length > 0);
+}
+
+function _isValidDateString_(value, required) {
+  if (value === null || value === undefined) return !required;
+  return _isBoundedString_(value, 64, true) && !isNaN(Date.parse(value));
+}
+
+function _isValidTask_(task) {
+  if (!task || typeof task !== 'object' || Array.isArray(task)) return false;
+  if (!_isBoundedString_(task.id, 128, true) ||
+      !_isBoundedString_(task.title, 500, true, true) ||
+      !_isBoundedString_(task.description, 10000, true, true) ||
+      !_isValidDateString_(task.dueDate, true) ||
+      !_isValidDateString_(task.originalDueDate, true) ||
+      !_isBoundedString_(task.priority, 16, true) ||
+      ['low', 'medium', 'high'].indexOf(task.priority) < 0 ||
+      !_isBoundedString_(task.category, 32, true) ||
+      ['personal', 'business'].indexOf(task.category) < 0 ||
+      !_isBoundedString_(task.reminder, 32, true) ||
+      ['none', 'atTime', 'tenMinBefore', 'thirtyMinBefore', 'oneHourBefore']
+        .indexOf(task.reminder) < 0 ||
+      !_isBoundedString_(task.recurrence, 16, true) ||
+      ['none', 'daily', 'weekly', 'monthly'].indexOf(task.recurrence) < 0 ||
+      typeof task.isCompleted !== 'boolean' ||
+      !_isValidDateString_(task.completedAt, false) ||
+      !_isValidDateString_(task.createdAt, true) ||
+      !_isValidDateString_(task.updatedAt, true) ||
+      !_isValidDateString_(task.deletedAt, false) ||
+      !_isBoundedString_(task.nextOccurrenceId, 128, false, true) ||
+      !Array.isArray(task.history) ||
+      task.history.length > MAX_HISTORY_ENTRIES) {
+    return false;
+  }
+
+  if (task.recurrenceAnchorDay !== null &&
+      task.recurrenceAnchorDay !== undefined &&
+      (typeof task.recurrenceAnchorDay !== 'number' ||
+        !isFinite(task.recurrenceAnchorDay) ||
+        Math.floor(task.recurrenceAnchorDay) !== task.recurrenceAnchorDay ||
+        task.recurrenceAnchorDay < 1 ||
+        task.recurrenceAnchorDay > 31)) {
+    return false;
+  }
+
+  for (var i = 0; i < task.history.length; i++) {
+    var entry = task.history[i];
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry) ||
+        !_isValidDateString_(entry.timestamp, true) ||
+        !_isBoundedString_(entry.action, 1000, true, false)) {
+      return false;
+    }
+  }
+  return true;
 }
 
 function _handlePing_() {
@@ -245,10 +337,6 @@ function _handlePing_() {
 }
 
 function _handlePush_(incomingTasks) {
-  if (!Array.isArray(incomingTasks)) {
-    return _jsonResponse_({ ok: false, error: 'tasks must be an array.' });
-  }
-
   var lock = LockService.getScriptLock();
   lock.waitLock(LOCK_TIMEOUT_MS);
   try {
@@ -434,11 +522,16 @@ function _handlePush_(incomingTasks) {
 
 function _handlePull_(sinceCursorRaw, limitRaw) {
   var sinceCursor = Number(sinceCursorRaw || 0);
-  if (!isFinite(sinceCursor) || sinceCursor < 0) sinceCursor = 0;
+  if (!isFinite(sinceCursor) || sinceCursor < 0 ||
+      Math.floor(sinceCursor) !== sinceCursor) {
+    return _jsonResponse_({ ok: false, error: 'Invalid request.' });
+  }
 
   var limit = Number(limitRaw || DEFAULT_PULL_LIMIT);
-  if (!isFinite(limit) || limit < 1) limit = DEFAULT_PULL_LIMIT;
-  if (limit > 1000) limit = 1000;
+  if (!isFinite(limit) || limit < 1 ||
+      Math.floor(limit) !== limit || limit > MAX_PULL_LIMIT) {
+    return _jsonResponse_({ ok: false, error: 'Invalid request.' });
+  }
 
   var ss = SpreadsheetApp.getActiveSpreadsheet();
   if (!ss.getSheetByName(SHEET_TASKS) || !ss.getSheetByName(SHEET_META) || !ss.getSheetByName(SHEET_DELETED)) {
@@ -714,8 +807,12 @@ function _setMeta_(metaSheet, key, value) {
 
 function _isAuthorized_(providedToken) {
   var expected = PropertiesService.getScriptProperties().getProperty('SYNC_TOKEN');
-  if (!expected || !providedToken) return false;
-  return _constantTimeEquals_(String(expected), String(providedToken));
+  if (typeof expected !== 'string' || expected.length === 0 ||
+      typeof providedToken !== 'string' || providedToken.length === 0 ||
+      providedToken.length > 4096) {
+    return false;
+  }
+  return _constantTimeEquals_(expected, providedToken);
 }
 
 function _constantTimeEquals_(a, b) {

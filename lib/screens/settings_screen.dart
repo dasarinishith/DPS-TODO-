@@ -67,9 +67,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         );
       }
       _showSnack(
-        parts.isEmpty
-            ? 'No tasks found in the Excel file'
-            : parts.join(' · '),
+        parts.isEmpty ? 'No tasks found in the Excel file' : parts.join(' · '),
       );
     } catch (e) {
       _showSnack('Import failed: $e');
@@ -94,8 +92,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   Future<void> _confirmClearAll() async {
     final confirmed = await _showConfirm(
       title: 'Clear all tasks?',
-      message:
-          'This will permanently delete every task stored on this device.',
+      message: 'This will permanently delete every task stored on this device.',
       action: 'Delete All',
       destructive: true,
     );
@@ -157,8 +154,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 child: Text(
                   title,
                   style: Theme.of(ctx).textTheme.titleMedium?.copyWith(
-                        fontWeight: FontWeight.w700,
-                      ),
+                    fontWeight: FontWeight.w700,
+                  ),
                 ),
               ),
               ...items.map((item) {
@@ -190,10 +187,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   void _showSnack(String msg) {
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(msg),
-        behavior: SnackBarBehavior.floating,
-      ),
+      SnackBar(content: Text(msg), behavior: SnackBarBehavior.floating),
     );
   }
 
@@ -223,6 +217,61 @@ class _SettingsScreenState extends State<SettingsScreen> {
             ? 'Connection successful'
             : (result.errorMessage ?? 'Connection failed'),
       );
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _editSyncUrl() async {
+    if (_busy) return;
+    final value = await showDialog<String>(
+      context: context,
+      builder: (_) => _TextInputDialog(
+        title: 'Google Apps Script URL',
+        labelText: 'HTTPS Web App URL',
+        hintText: 'https://script.google.com/macros/s/…/exec',
+        initialValue: widget.store.syncService.webAppUrl,
+      ),
+    );
+    if (value == null) return;
+
+    setState(() => _busy = true);
+    try {
+      await widget.store.configureSync(url: value);
+      _showSnack(value.trim().isEmpty ? 'Sync URL cleared' : 'Sync URL saved');
+    } on FormatException {
+      _showSnack('Enter a valid HTTPS Google Apps Script URL.');
+    } catch (_) {
+      _showSnack('Unable to save sync settings.');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _editSyncToken() async {
+    if (_busy) return;
+    final value = await showDialog<String>(
+      context: context,
+      builder: (_) => const _TextInputDialog(
+        title: 'Google Apps Script token',
+        labelText: 'Secret token',
+        hintText: 'Leave empty to remove the saved token',
+        obscureText: true,
+      ),
+    );
+    if (value == null) return;
+
+    setState(() => _busy = true);
+    try {
+      await widget.store.configureSync(
+        url: widget.store.syncService.webAppUrl,
+        token: value,
+      );
+      _showSnack(
+        value.trim().isEmpty ? 'Sync token removed' : 'Sync token saved',
+      );
+    } catch (_) {
+      _showSnack('Unable to save sync settings.');
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -285,11 +334,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   Text(
                     'DPS TODO',
                     style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                          fontSize: 17,
-                          fontWeight: FontWeight.w800,
-                          letterSpacing: -0.3,
-                          color: context.clrTextPrimary,
-                        ),
+                      fontSize: 17,
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: -0.3,
+                      color: context.clrTextPrimary,
+                    ),
                   ),
                 ],
               ),
@@ -301,19 +350,19 @@ class _SettingsScreenState extends State<SettingsScreen> {
           Text(
             'Settings',
             style: Theme.of(context).textTheme.headlineMedium?.copyWith(
-                  fontSize: 30,
-                  fontWeight: FontWeight.w800,
-                  letterSpacing: -0.7,
-                  color: context.clrTextPrimary,
-                ),
+              fontSize: 30,
+              fontWeight: FontWeight.w800,
+              letterSpacing: -0.7,
+              color: context.clrTextPrimary,
+            ),
           ),
           const SizedBox(height: 4),
           Text(
             'Preferences, notifications and data.',
             style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                  fontSize: 14.5,
-                  color: context.clrTextSecondary,
-                ),
+              fontSize: 14.5,
+              color: context.clrTextSecondary,
+            ),
           ),
           const SizedBox(height: AppTokens.lg),
 
@@ -381,10 +430,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           const SizedBox(height: AppTokens.sm + 2),
           _SurfaceCard(
             child: Padding(
-              padding: const EdgeInsets.symmetric(
-                horizontal: 14,
-                vertical: 12,
-              ),
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
               child: Row(
                 children: [
                   const _IconBadge(icon: Icons.palette_outlined),
@@ -660,6 +706,26 @@ class _SettingsScreenState extends State<SettingsScreen> {
           _SurfaceCard(
             child: Column(
               children: [
+                _SettingsValueRow(
+                  icon: Icons.link_rounded,
+                  title: 'Apps Script URL',
+                  value: SyncService.isValidWebAppUrl(
+                    store.syncService.webAppUrl,
+                  )
+                      ? 'Configured'
+                      : 'Not set',
+                  onTap: _editSyncUrl,
+                ),
+                const _RowDivider(),
+                _SettingsValueRow(
+                  icon: Icons.key_rounded,
+                  title: 'Secret token',
+                  value: store.syncService.hasToken
+                      ? 'Saved securely'
+                      : 'Not set',
+                  onTap: _editSyncToken,
+                ),
+                const _RowDivider(),
                 Padding(
                   padding: const EdgeInsets.symmetric(
                     horizontal: 14,
@@ -668,22 +734,22 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   child: Row(
                     children: [
                       _IconBadge(
-                        icon: store.syncService.status == SyncStatus.error ||
+                        icon:
+                            store.syncService.status == SyncStatus.error ||
                                 store.syncService.status == SyncStatus.offline
                             ? Icons.cloud_off_outlined
                             : Icons.cloud_done_outlined,
                         color: store.syncService.status == SyncStatus.error
                             ? context.clrDanger
                             : (store.syncService.status == SyncStatus.offline
-                                ? AppColors.warning
-                                : context.clrPrimary),
+                                  ? AppColors.warning
+                                  : context.clrPrimary),
                         backgroundColor:
                             store.syncService.status == SyncStatus.error
-                                ? context.clrDangerSoft
-                                : (store.syncService.status ==
-                                        SyncStatus.offline
-                                    ? AppColors.warningSoft
-                                    : context.clrPrimarySoft),
+                            ? context.clrDangerSoft
+                            : (store.syncService.status == SyncStatus.offline
+                                  ? AppColors.warningSoft
+                                  : context.clrPrimarySoft),
                       ),
                       const SizedBox(width: 12),
                       Expanded(
@@ -872,7 +938,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     ),
                   ),
                   Text(
-                    'v1.1.0',
+                    'v1.1.1',
                     style: TextStyle(
                       fontSize: 12.5,
                       fontWeight: FontWeight.w500,
@@ -898,6 +964,7 @@ class _TextInputDialog extends StatefulWidget {
     required this.hintText,
     this.initialValue = '',
     this.textCapitalization = TextCapitalization.none,
+    this.obscureText = false,
   });
 
   final String title;
@@ -905,6 +972,7 @@ class _TextInputDialog extends StatefulWidget {
   final String hintText;
   final String initialValue;
   final TextCapitalization textCapitalization;
+  final bool obscureText;
 
   @override
   State<_TextInputDialog> createState() => _TextInputDialogState();
@@ -933,6 +1001,7 @@ class _TextInputDialogState extends State<_TextInputDialog> {
         controller: _controller,
         autofocus: true,
         textCapitalization: widget.textCapitalization,
+        obscureText: widget.obscureText,
         decoration: InputDecoration(
           labelText: widget.labelText,
           hintText: widget.hintText,
@@ -990,8 +1059,9 @@ class _SurfaceCard extends StatelessWidget {
         border: Border.all(color: context.clrBorder.withValues(alpha: 0.7)),
         boxShadow: [
           BoxShadow(
-            color:
-                Colors.black.withValues(alpha: context.isDark ? 0.25 : 0.045),
+            color: Colors.black.withValues(
+              alpha: context.isDark ? 0.25 : 0.045,
+            ),
             blurRadius: 14,
             offset: const Offset(0, 4),
           ),
@@ -999,21 +1069,14 @@ class _SurfaceCard extends StatelessWidget {
       ),
       child: ClipRRect(
         borderRadius: BorderRadius.circular(20),
-        child: Material(
-          color: Colors.transparent,
-          child: child,
-        ),
+        child: Material(color: Colors.transparent, child: child),
       ),
     );
   }
 }
 
 class _IconBadge extends StatelessWidget {
-  const _IconBadge({
-    required this.icon,
-    this.color,
-    this.backgroundColor,
-  });
+  const _IconBadge({required this.icon, this.color, this.backgroundColor});
 
   final IconData icon;
   final Color? color;
@@ -1028,11 +1091,7 @@ class _IconBadge extends StatelessWidget {
         color: backgroundColor ?? context.clrPrimarySoft,
         borderRadius: BorderRadius.circular(11),
       ),
-      child: Icon(
-        icon,
-        size: 20,
-        color: color ?? context.clrPrimary,
-      ),
+      child: Icon(icon, size: 20, color: color ?? context.clrPrimary),
     );
   }
 }
@@ -1111,10 +1170,7 @@ class _ThemeSegmentedControl extends StatelessWidget {
 }
 
 class _TealSwitch extends StatelessWidget {
-  const _TealSwitch({
-    required this.value,
-    required this.onChanged,
-  });
+  const _TealSwitch({required this.value, required this.onChanged});
 
   final bool value;
   final ValueChanged<bool> onChanged;
@@ -1169,10 +1225,7 @@ class _SettingsValueRow extends StatelessWidget {
             const SizedBox(width: 8),
             Text(
               value,
-              style: TextStyle(
-                fontSize: 13.5,
-                color: context.clrTextSecondary,
-              ),
+              style: TextStyle(fontSize: 13.5, color: context.clrTextSecondary),
             ),
             const SizedBox(width: 4),
             Icon(
@@ -1216,11 +1269,7 @@ class _SettingsActionRow extends StatelessWidget {
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
         child: Row(
           children: [
-            _IconBadge(
-              icon: icon,
-              color: iconColor,
-              backgroundColor: iconBg,
-            ),
+            _IconBadge(icon: icon, color: iconColor, backgroundColor: iconBg),
             const SizedBox(width: 12),
             Expanded(
               child: Column(
