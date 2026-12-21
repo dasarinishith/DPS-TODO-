@@ -81,6 +81,9 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       }
       widget.store.ensureNotificationPermissionPrompted();
       _checkVoiceAvailability();
+      // Defer startup notification reconciliation and Sheets bootstrap to
+      // after the first frame so the app is interactive before those run.
+      widget.store.runStartupSync();
       if (widget.store.syncService.isConfigured) {
         widget.store.syncNow();
       }
@@ -111,48 +114,55 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   }
 
   Widget _buildScreen() {
-    switch (_selectedIndex) {
-      case 0:
-        return HomeScreen(store: widget.store);
-      case 1:
-        return TasksScreen(store: widget.store);
-      case 2:
-        return CalendarScreen(store: widget.store);
-      case 3:
-        return InsightsScreen(store: widget.store);
-      case 4:
-        return SettingsScreen(store: widget.store);
-      default:
-        return HomeScreen(store: widget.store);
-    }
+    // Each screen reads from the store; this ListenableBuilder ensures only
+    // the active screen subtree rebuilds when the store notifies — not the
+    // shell chrome (nav bar, sidebar, FABs).
+    return ListenableBuilder(
+      listenable: widget.store,
+      builder: (context, _) {
+        switch (_selectedIndex) {
+          case 0:
+            return HomeScreen(store: widget.store);
+          case 1:
+            return TasksScreen(store: widget.store);
+          case 2:
+            return CalendarScreen(store: widget.store);
+          case 3:
+            return InsightsScreen(store: widget.store);
+          case 4:
+            return SettingsScreen(store: widget.store);
+          default:
+            return HomeScreen(store: widget.store);
+        }
+      },
+    );
   }
 
   @override
   Widget build(BuildContext context) {
-    return ListenableBuilder(
-      listenable: widget.store,
-      builder: (context, _) {
-        final isDesktop =
-            MediaQuery.sizeOf(context).width >= AppTokens.desktopBreakpoint;
+    // The shell chrome (nav bar / sidebar / FABs) does not depend on task
+    // data, so it must NOT be wrapped in a ListenableBuilder that rebuilds
+    // it on every task mutation. Only the active screen widget rebuilds when
+    // the store notifies.
+    final isDesktop =
+        MediaQuery.sizeOf(context).width >= AppTokens.desktopBreakpoint;
 
-        if (isDesktop) {
-          return _DesktopLayout(
-            store: widget.store,
-            selectedIndex: _selectedIndex,
-            voiceAvailable: _voiceAvailable,
-            onSelect: (i) => setState(() => _selectedIndex = i),
-            screen: _buildScreen(),
-          );
-        }
+    if (isDesktop) {
+      return _DesktopLayout(
+        store: widget.store,
+        selectedIndex: _selectedIndex,
+        voiceAvailable: _voiceAvailable,
+        onSelect: (i) => setState(() => _selectedIndex = i),
+        screen: _buildScreen(),
+      );
+    }
 
-        return _MobileLayout(
-          store: widget.store,
-          selectedIndex: _selectedIndex,
-          voiceAvailable: _voiceAvailable,
-          onSelect: (i) => setState(() => _selectedIndex = i),
-          screen: _buildScreen(),
-        );
-      },
+    return _MobileLayout(
+      store: widget.store,
+      selectedIndex: _selectedIndex,
+      voiceAvailable: _voiceAvailable,
+      onSelect: (i) => setState(() => _selectedIndex = i),
+      screen: _buildScreen(),
     );
   }
 }

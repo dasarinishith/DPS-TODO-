@@ -87,6 +87,11 @@ class SyncService extends ChangeNotifier {
   static const String _lastSyncedKey = 'dps_todo_sync_last_at';
   static const String _queueKey = 'dps_todo_sync_queue_v1';
 
+  /// Optional build-time defaults supplied via `--dart-define` or
+  /// `--dart-define-from-file=sync_config.json` so secrets are never committed.
+  static const String _envSyncUrl = String.fromEnvironment('DPS_SYNC_URL');
+  static const String _envSyncToken = String.fromEnvironment('DPS_SYNC_TOKEN');
+
   final SharedPreferences? _prefs;
   final SyncTokenStore _tokenStore;
   final SyncTransport _transport;
@@ -137,6 +142,16 @@ class SyncService extends ChangeNotifier {
     } catch (_) {
       _cachedToken = null;
     }
+
+    // Fall back to build-time defaults when nothing is saved locally yet.
+    if (_webAppUrl.trim().isEmpty && _envSyncUrl.trim().isNotEmpty) {
+      _webAppUrl = _envSyncUrl.trim();
+    }
+    if ((_cachedToken == null || _cachedToken!.trim().isEmpty) &&
+        _envSyncToken.trim().isNotEmpty) {
+      _cachedToken = _envSyncToken.trim();
+    }
+
     _status = isConfigured ? SyncStatus.idle : SyncStatus.unconfigured;
     notifyListeners();
   }
@@ -296,104 +311,137 @@ class SyncService extends ChangeNotifier {
     var totalConflicts = 0;
 
     try {
-      // First sync with existing local tasks: ensure all local records are queued.
-      if (_lastCursor == 0 && _pendingIds.isEmpty) {
-        final existing = getLocalById();
-        if (existing.isNotEmpty) {
-          _pendingIds.addAll(existing.keys);
-          await _persistQueue();
-        }
-      }
+      // Loop so any edit/delete queued while a push was in-flight is flushed
+      // immediately instead of being dropped or waiting until next launch.
+      var pass = 0;
+      const maxPasses = 5;
+      while (pass < maxPasses) {
+        pass++;
 
-      // 1. Push queued items in batches.
-      final localSnapshot = getLocalById();
-      final queueSnapshot = _pendingIds.toList();
-      final toRemoveMissing = <String>[];
-      final payloads = <TodoTask>[];
-      for (final id in queueSnapshot) {
-        final task = localSnapshot[id];
-        if (task == null) {
-          toRemoveMissing.add(id);
-        } else {
-          payloads.add(task);
-        }
-      }
-      if (toRemoveMissing.isNotEmpty) {
-        _pendingIds.removeAll(toRemoveMissing);
-        await _persistQueue();
-      }
-
-      for (var i = 0; i < payloads.length; i += batchSize) {
-        final end = (i + batchSize < payloads.length)
-            ? i + batchSize
-            : payloads.length;
-        final batch = payloads.sublist(i, end);
-
-        final response = await _postWithBackoff(uri, {
-          'action': 'push',
-          'token': _cachedToken,
-          'tasks': batch.map((t) => t.toSyncJson()).toList(),
-        });
-
-        if (response['ok'] != true) {
-          throw StateError(
-            response['error']?.toString() ?? 'Server rejected push batch.',
-          );
-        }
-
-        // Remove pushed IDs from queue once server confirms.
-        final batchIds = batch.map((t) => t.id).toSet();
-        _pendingIds.removeAll(batchIds);
-        await _persistQueue();
-        totalPushed += batch.length;
-
-        // If server reported newer versions as conflicts, apply them.
-        final rawConflicts = response['conflicts'];
-        if (rawConflicts is List && rawConflicts.isNotEmpty) {
-          final conflictTasks = _parseRemoteTasks(rawConflicts);
-          if (conflictTasks.isNotEmpty) {
-            totalConflicts += await onApplyRemote(conflictTasks);
+        // First sync with existing local tasks: ensure all local records are queued.
+        if (_lastCursor == 0 && _pendingIds.isEmpty) {
+          final existing = getLocalById();
+          if (existing.isNotEmpty) {
+            _pendingIds.addAll(existing.keys);
+            await _persistQueue();
           }
         }
+
+        // 1. Push queued items in batches.
+        final localSnapshot = getLocalById();
+        final queueSnapshot = _pendingIds.toList();
+        final toRemoveMissing = <String>[];
+        final payloads = <TodoTask>[];
+        for (final id in queueSnapshot) {
+          final task = localSnapshot[id];
+          if (task == null) {
+            toRemoveMissing.add(id);
+          } else {
+            payloads.add(task);
+          }
+        }
+        if (toRemoveMissing.isNotEmpty) {
+          _pendingIds.removeAll(toRemoveMissing);
+          await _persistQueue();
+        }
+
+        for (var i = 0; i < payloads.length; i += batchSize) {
+          final end = (i + batchSize < payloads.length)
+              ? i + batchSize
+              : payloads.length;
+          final batch = payloads.sublist(i, end);
+          final pushedVersions = <String, DateTime>{
+            for (final t in batch) t.id: t.effectiveUpdatedAt,
+          };
+
+          final response = await _postWithBackoff(uri, {
+            'action': 'push',
+            'token': _cachedToken,
+            'tasks': batch.map((t) => t.toSyncJson()).toList(),
+          });
+
+          if (response['ok'] != true) {
+            throw StateError(
+              response['error']?.toString() ?? 'Server rejected push batch.',
+            );
+          }
+
+          // Only remove an ID from the queue if it was NOT modified again
+          // (e.g. deleted right after being created) while this push was in-flight.
+          final latestLocal = getLocalById();
+          final safeToRemove = <String>[];
+          for (final entry in pushedVersions.entries) {
+            final latest = latestLocal[entry.key];
+            if (latest == null ||
+                !latest.effectiveUpdatedAt.isAfter(entry.value)) {
+              safeToRemove.add(entry.key);
+            }
+          }
+          if (safeToRemove.isNotEmpty) {
+            _pendingIds.removeAll(safeToRemove);
+            await _persistQueue();
+          }
+          totalPushed += batch.length;
+
+          // If server reported newer versions as conflicts, apply them.
+          final rawConflicts = response['conflicts'];
+          if (rawConflicts is List && rawConflicts.isNotEmpty) {
+            final conflictTasks = _parseRemoteTasks(rawConflicts);
+            if (conflictTasks.isNotEmpty) {
+              totalConflicts += await onApplyRemote(conflictTasks);
+            }
+          }
+        }
+
+        // If new local changes (e.g. a delete) were queued during the push,
+        // loop immediately to push them too before pulling.
+        if (_pendingIds.isNotEmpty && pass < maxPasses) {
+          continue;
+        }
+
+        // 2. Pull changes since cursor (paginated).
+        var hasMore = true;
+        var cursor = _lastCursor;
+        while (hasMore) {
+          final response = await _postWithBackoff(uri, {
+            'action': 'pull',
+            'token': _cachedToken,
+            'sinceCursor': cursor,
+            'limit': pullLimit,
+          });
+
+          if (response['ok'] != true) {
+            throw StateError(
+              response['error']?.toString() ?? 'Server rejected pull request.',
+            );
+          }
+
+          final rawChanges = response['changes'];
+          if (rawChanges is! List) {
+            // Malformed response: do not advance cursor or wipe local data.
+            throw const FormatException('Invalid pull response format.');
+          }
+
+          if (rawChanges.isNotEmpty) {
+            final remoteTasks = _parseRemoteTasks(rawChanges);
+            totalPulled += await onApplyRemote(remoteTasks);
+          }
+
+          final rawNextCursor = response['nextCursor'];
+          if (rawNextCursor is num && rawNextCursor.toInt() >= cursor) {
+            cursor = rawNextCursor.toInt();
+          }
+          hasMore = response['hasMore'] == true;
+        }
+
+        _lastCursor = cursor;
+        await _persistCursor();
+
+        if (_pendingIds.isEmpty) {
+          break;
+        }
       }
 
-      // 2. Pull changes since cursor (paginated).
-      var hasMore = true;
-      var cursor = _lastCursor;
-      while (hasMore) {
-        final response = await _postWithBackoff(uri, {
-          'action': 'pull',
-          'token': _cachedToken,
-          'sinceCursor': cursor,
-          'limit': pullLimit,
-        });
-
-        if (response['ok'] != true) {
-          throw StateError(
-            response['error']?.toString() ?? 'Server rejected pull request.',
-          );
-        }
-
-        final rawChanges = response['changes'];
-        if (rawChanges is! List) {
-          // Malformed response: do not advance cursor or wipe local data.
-          throw const FormatException('Invalid pull response format.');
-        }
-
-        if (rawChanges.isNotEmpty) {
-          final remoteTasks = _parseRemoteTasks(rawChanges);
-          totalPulled += await onApplyRemote(remoteTasks);
-        }
-
-        final rawNextCursor = response['nextCursor'];
-        if (rawNextCursor is num && rawNextCursor.toInt() >= cursor) {
-          cursor = rawNextCursor.toInt();
-        }
-        hasMore = response['hasMore'] == true;
-      }
-
-      _lastCursor = cursor;
-      await _persistCursor();
       await _markSyncedNow(nowProvider());
       _status = SyncStatus.idle;
       _lastError = null;
@@ -482,41 +530,55 @@ class SyncService extends ChangeNotifier {
   ) async {
     final client = http.Client();
     try {
-      final request = http.Request('POST', uri)
-        ..followRedirects = false
-        ..headers['Content-Type'] = 'text/plain;charset=utf-8'
-        ..body = jsonEncode(payload);
+      http.Response response;
+      if (kIsWeb) {
+        // On Web, browsers cannot expose 302 Location headers to fetch().
+        // Let the browser follow Apps Script's redirect natively; using
+        // text/plain avoids CORS preflight OPTIONS requests.
+        response = await client
+            .post(
+              uri,
+              headers: const {'Content-Type': 'text/plain;charset=utf-8'},
+              body: jsonEncode(payload),
+            )
+            .timeout(const Duration(seconds: 30));
+      } else {
+        final request = http.Request('POST', uri)
+          ..followRedirects = false
+          ..headers['Content-Type'] = 'text/plain;charset=utf-8'
+          ..body = jsonEncode(payload);
 
-      var streamed = await client.send(request).timeout(
-            const Duration(seconds: 30),
-          );
-      var response = await http.Response.fromStream(streamed);
+        var streamed = await client.send(request).timeout(
+              const Duration(seconds: 30),
+            );
+        response = await http.Response.fromStream(streamed);
 
-      var redirects = 0;
-      while ((response.statusCode == 301 ||
-              response.statusCode == 302 ||
-              response.statusCode == 303 ||
-              response.statusCode == 307 ||
-              response.statusCode == 308) &&
-          redirects < 5) {
-        final location = response.headers['location'];
-        if (location == null || location.isEmpty) break;
-        final nextUri = uri.resolve(location);
-        if (response.statusCode == 307 || response.statusCode == 308) {
-          final redirReq = http.Request('POST', nextUri)
-            ..followRedirects = false
-            ..headers['Content-Type'] = 'text/plain;charset=utf-8'
-            ..body = jsonEncode(payload);
-          streamed = await client.send(redirReq).timeout(
-                const Duration(seconds: 30),
-              );
-          response = await http.Response.fromStream(streamed);
-        } else {
-          response = await client.get(nextUri).timeout(
-                const Duration(seconds: 30),
-              );
+        var redirects = 0;
+        while ((response.statusCode == 301 ||
+                response.statusCode == 302 ||
+                response.statusCode == 303 ||
+                response.statusCode == 307 ||
+                response.statusCode == 308) &&
+            redirects < 5) {
+          final location = response.headers['location'];
+          if (location == null || location.isEmpty) break;
+          final nextUri = uri.resolve(location);
+          if (response.statusCode == 307 || response.statusCode == 308) {
+            final redirReq = http.Request('POST', nextUri)
+              ..followRedirects = false
+              ..headers['Content-Type'] = 'text/plain;charset=utf-8'
+              ..body = jsonEncode(payload);
+            streamed = await client.send(redirReq).timeout(
+                  const Duration(seconds: 30),
+                );
+            response = await http.Response.fromStream(streamed);
+          } else {
+            response = await client.get(nextUri).timeout(
+                  const Duration(seconds: 30),
+                );
+          }
+          redirects++;
         }
-        redirects++;
       }
 
       if (response.statusCode < 200 || response.statusCode >= 300) {

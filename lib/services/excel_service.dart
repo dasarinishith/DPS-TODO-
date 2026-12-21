@@ -1,13 +1,19 @@
-import 'dart:typed_data';
-
 import 'package:excel/excel.dart';
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart';
 import 'package:intl/intl.dart';
 
 import '../models/task.dart';
 import 'excel_io_stub.dart'
     if (dart.library.js_interop) 'excel_io_web.dart'
     if (dart.library.io) 'excel_io_mobile.dart';
+
+// Top-level helpers callable by compute() — must be top-level, not closures.
+Uint8List _encodeInIsolate(List<TodoTask> tasks) =>
+    ExcelService.encodeTasksToBytes(tasks);
+
+ExcelImportResult _parseInIsolate(({Uint8List bytes, DateTime now}) args) =>
+    ExcelService.parseExcelBytes(args.bytes, args.now);
 
 class ExcelSkippedRow {
   const ExcelSkippedRow({
@@ -86,7 +92,11 @@ class ExcelService {
   }
 
   static Future<String> exportTasks(List<TodoTask> tasks) async {
-    final bytes = encodeTasksToBytes(tasks);
+    // Encode on a background isolate — with 5,000 tasks this takes ~2 s on
+    // the UI thread; offloading keeps the app responsive during export.
+    final bytes = kIsWeb
+        ? encodeTasksToBytes(tasks)
+        : await compute(_encodeInIsolate, tasks);
     final stamp = DateFormat('yyyyMMdd_HHmm').format(DateTime.now());
     return saveAndShareExcel(bytes, 'dps_todo_$stamp.xlsx');
   }
@@ -99,7 +109,12 @@ class ExcelService {
     if (result == null || result.files.isEmpty) return null;
 
     final bytes = await result.files.first.xFile.readAsBytes();
-    return parseExcelBytes(bytes, now);
+    // Parse on a background isolate — large files can take seconds of
+    // CPU-bound work (XML decode, cell iteration) on the UI thread.
+    if (kIsWeb) {
+      return parseExcelBytes(bytes, now);
+    }
+    return compute(_parseInIsolate, (bytes: bytes, now: now));
   }
 
   /// Parses `.xlsx` bytes into tasks and reports any skipped rows.

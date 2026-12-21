@@ -328,7 +328,9 @@ class TodoTask {
       };
 
   /// Serializes this task for remote Google Sheets sync (omitting local-only
-  /// notification IDs and always including UTC-safe ISO timestamps).
+  /// notification IDs and always encoding sync timestamps in explicit UTC
+  /// ISO-8601 with trailing `Z` so Google Sheets timezone differences cannot
+  /// make older records appear newer).
   Map<String, dynamic> toSyncJson() => {
         'id': id,
         'title': title,
@@ -342,9 +344,9 @@ class TodoTask {
         'isCompleted': isCompleted,
         'completedAt': completedAt?.toIso8601String(),
         'history': history.map((e) => e.toJson()).toList(),
-        'createdAt': effectiveCreatedAt.toIso8601String(),
-        'updatedAt': effectiveUpdatedAt.toIso8601String(),
-        'deletedAt': deletedAt?.toIso8601String(),
+        'createdAt': effectiveCreatedAt.toUtc().toIso8601String(),
+        'updatedAt': effectiveUpdatedAt.toUtc().toIso8601String(),
+        'deletedAt': deletedAt?.toUtc().toIso8601String(),
         'nextOccurrenceId': nextOccurrenceId,
         'recurrenceAnchorDay': recurrenceAnchorDay,
       };
@@ -417,13 +419,13 @@ class TodoTask {
       nextOccurrenceId: json['nextOccurrenceId'] as String?,
       recurrenceAnchorDay: validAnchorDay,
       createdAt: json['createdAt'] is String
-          ? DateTime.tryParse(json['createdAt'] as String)
+          ? DateTime.tryParse(json['createdAt'] as String)?.toLocal()
           : null,
       updatedAt: json['updatedAt'] is String
-          ? DateTime.tryParse(json['updatedAt'] as String)
+          ? DateTime.tryParse(json['updatedAt'] as String)?.toLocal()
           : null,
       deletedAt: json['deletedAt'] is String
-          ? DateTime.tryParse(json['deletedAt'] as String)
+          ? DateTime.tryParse(json['deletedAt'] as String)?.toLocal()
           : null,
     );
   }

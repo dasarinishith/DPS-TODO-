@@ -124,7 +124,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           FilledButton(
             onPressed: () => Navigator.of(ctx).pop(true),
             style: destructive
-                ? FilledButton.styleFrom(backgroundColor: context.clrDanger)
+                ? FilledButton.styleFrom(backgroundColor: ctx.clrDanger)
                 : null,
             child: Text(action),
           ),
@@ -198,113 +198,19 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   Future<void> _editName() async {
-    final controller = TextEditingController(text: widget.store.userName);
     final result = await showDialog<String>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Your name'),
-        content: TextField(
-          controller: controller,
-          autofocus: true,
-          textCapitalization: TextCapitalization.words,
-          decoration: const InputDecoration(
-            labelText: 'Name (optional)',
-            hintText: 'e.g. Alex',
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(ctx).pop(controller.text.trim()),
-            child: const Text('Save'),
-          ),
-        ],
+      builder: (_) => _TextInputDialog(
+        title: 'Your name',
+        labelText: 'Name (optional)',
+        hintText: 'e.g. Alex',
+        initialValue: widget.store.userName,
+        textCapitalization: TextCapitalization.words,
       ),
     );
     if (result != null) {
       await widget.store.setUserName(result);
     }
-    controller.dispose();
-  }
-
-  Future<void> _editSyncUrl() async {
-    final controller = TextEditingController(
-      text: widget.store.syncService.webAppUrl,
-    );
-    final result = await showDialog<String>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Web App URL'),
-        content: TextField(
-          controller: controller,
-          autofocus: true,
-          keyboardType: TextInputType.url,
-          decoration: const InputDecoration(
-            labelText: 'Apps Script Web App URL',
-            hintText: 'https://script.google.com/macros/s/…/exec',
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(ctx).pop(controller.text.trim()),
-            child: const Text('Save'),
-          ),
-        ],
-      ),
-    );
-    if (result != null) {
-      await widget.store.configureSync(url: result);
-      _showSnack(result.isEmpty ? 'Sync URL cleared' : 'Sync URL saved');
-    }
-    controller.dispose();
-  }
-
-  Future<void> _editSyncToken() async {
-    final controller = TextEditingController();
-    final result = await showDialog<String>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Sync token'),
-        content: TextField(
-          controller: controller,
-          autofocus: true,
-          obscureText: true,
-          decoration: const InputDecoration(
-            labelText: 'Secret token',
-            hintText: 'Matches SYNC_TOKEN in Script Properties',
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(ctx).pop(controller.text.trim()),
-            child: const Text('Save'),
-          ),
-        ],
-      ),
-    );
-    if (result != null) {
-      await widget.store.configureSync(
-        url: widget.store.syncService.webAppUrl,
-        token: result,
-      );
-      _showSnack(
-        result.isEmpty
-            ? 'Sync token removed'
-            : 'Sync token saved securely',
-      );
-    }
-    controller.dispose();
   }
 
   Future<void> _testSyncConnection() async {
@@ -754,22 +660,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
           _SurfaceCard(
             child: Column(
               children: [
-                _SettingsValueRow(
-                  icon: Icons.link_rounded,
-                  title: 'Web app URL',
-                  value: store.syncService.webAppUrl.isEmpty
-                      ? 'Not set'
-                      : 'Configured',
-                  onTap: _editSyncUrl,
-                ),
-                const _RowDivider(),
-                _SettingsValueRow(
-                  icon: Icons.key_rounded,
-                  title: 'Sync token',
-                  value: store.syncService.hasToken ? '••••••' : 'Not set',
-                  onTap: _editSyncToken,
-                ),
-                const _RowDivider(),
                 Padding(
                   padding: const EdgeInsets.symmetric(
                     horizontal: 14,
@@ -1000,6 +890,74 @@ class _SettingsScreenState extends State<SettingsScreen> {
 }
 
 // ── Shared Settings UI helpers ────────────────────────────────────────────
+
+class _TextInputDialog extends StatefulWidget {
+  const _TextInputDialog({
+    required this.title,
+    required this.labelText,
+    required this.hintText,
+    this.initialValue = '',
+    this.textCapitalization = TextCapitalization.none,
+  });
+
+  final String title;
+  final String labelText;
+  final String hintText;
+  final String initialValue;
+  final TextCapitalization textCapitalization;
+
+  @override
+  State<_TextInputDialog> createState() => _TextInputDialogState();
+}
+
+class _TextInputDialogState extends State<_TextInputDialog> {
+  late final TextEditingController _controller;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = TextEditingController(text: widget.initialValue);
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: Text(widget.title),
+      content: TextField(
+        controller: _controller,
+        autofocus: true,
+        textCapitalization: widget.textCapitalization,
+        decoration: InputDecoration(
+          labelText: widget.labelText,
+          hintText: widget.hintText,
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () {
+            FocusScope.of(context).unfocus();
+            Navigator.of(context).pop();
+          },
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          onPressed: () {
+            final value = _controller.text.trim();
+            FocusScope.of(context).unfocus();
+            Navigator.of(context).pop(value);
+          },
+          child: const Text('Save'),
+        ),
+      ],
+    );
+  }
+}
 
 class _SectionHeading extends StatelessWidget {
   const _SectionHeading(this.text);

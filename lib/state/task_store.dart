@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -19,6 +20,178 @@ class ImportSummary {
   final int updated;
 
   int get total => added + updated;
+}
+
+// ── Isolate-friendly encode/decode helpers ────────────────────────────────
+
+/// Serializes [tasks] to the exact persisted JSON payload. Runs on a
+/// background isolate for large datasets so the UI thread never blocks on
+/// encoding thousands of tasks.
+String encodeTasksPayload(List<TodoTask> tasks) {
+  return jsonEncode(tasks.map((t) => t.toJson()).toList());
+}
+
+/// Decodes a persisted raw tasks JSON string back into its decoded list.
+/// Runs on a background isolate for large payloads.
+List<dynamic> decodeTasksPayload(String raw) {
+  return jsonDecode(raw) as List<dynamic>;
+}
+
+// ── Derived-view cache ────────────────────────────────────────────────────
+
+/// Per-day bucket used for O(1) calendar/insights lookups.
+class _DayBucket {
+  _DayBucket(this.tasks, this.total, this.pending);
+
+  final List<TodoTask> tasks;
+  final int total;
+  final int pending;
+  List<TodoTask>? _sorted;
+}
+
+/// Immutable snapshot of every computed view the screens need, rebuilt with
+/// a single pass over the task list whenever tasks mutate. Screens call the
+/// getters many times per build (e.g. a month grid asks for 42 days × two
+/// counts), so memoizing them removes repeated full-list filtering/sorting.
+class _Derived {
+  _Derived._();
+
+  static _Derived build(List<TodoTask> tasks, DateTime now) {
+    final d = _Derived._();
+    final today = dateOnly(now);
+    final yesterday = today.subtract(const Duration(days: 1));
+
+    final todayPending = <TodoTask>[];
+    final todayCompleted = <TodoTask>[];
+    final yesterdayUnfinished = <TodoTask>[];
+    final overdue = <TodoTask>[];
+    final upcoming = <TodoTask>[];
+    final pendingAll = <TodoTask>[];
+    final completedAll = <TodoTask>[];
+
+    var completedCount = 0;
+    var overdueCount = 0;
+    var personalTotal = 0;
+    var personalDone = 0;
+    var businessTotal = 0;
+    var businessDone = 0;
+    var highCount = 0;
+
+    final buckets = <int, _DayBucket>{};
+    final bucketLists = <int, List<TodoTask>>{};
+    final bucketPending = <int, int>{};
+
+    for (final t in tasks) {
+      final day = dateOnly(t.dueDate);
+      final key = day.millisecondsSinceEpoch;
+      final list = bucketLists.putIfAbsent(key, () => <TodoTask>[]);
+      list.add(t);
+      bucketPending[key] = t.isCompleted
+          ? (bucketPending[key] ?? 0)
+          : (bucketPending[key] ?? 0) + 1;
+
+      if (t.priority == TaskPriority.high) highCount++;
+      if (t.category == TaskCategory.personal) {
+        personalTotal++;
+        if (t.isCompleted) personalDone++;
+      } else {
+        businessTotal++;
+        if (t.isCompleted) businessDone++;
+      }
+
+      if (t.isCompleted) {
+        completedCount++;
+        completedAll.add(t);
+      } else {
+        pendingAll.add(t);
+      }
+
+      if (isSameDay(day, today)) {
+        if (t.isCompleted) {
+          todayCompleted.add(t);
+        } else {
+          todayPending.add(t);
+        }
+      } else if (!t.isCompleted) {
+        if (day.isBefore(today)) {
+          overdue.add(t);
+          if (isSameDay(day, yesterday)) yesterdayUnfinished.add(t);
+        } else {
+          upcoming.add(t);
+        }
+      }
+    }
+
+    overdueCount = overdue.length;
+
+    d._todayPending = _sortTasksCopy(todayPending);
+    d._todayCompleted = _sortTasksCopy(todayCompleted);
+    d._yesterdayUnfinished = _sortTasksCopy(yesterdayUnfinished);
+    d._allOverdue = _sortTasksCopy(overdue);
+    d._upcoming = _sortTasksCopy(upcoming);
+    d._pendingAll = _sortTasksCopy(pendingAll);
+    d._completedAll = completedAll
+      ..sort((a, b) => (b.completedAt ?? b.dueDate)
+          .compareTo(a.completedAt ?? a.dueDate));
+
+    d._total = tasks.length;
+    d._completedCount = completedCount;
+    d._pendingCount = pendingAll.length;
+    d._overdueCount = overdueCount;
+    d._personalTotal = personalTotal;
+    d._personalDone = personalDone;
+    d._businessTotal = businessTotal;
+    d._businessDone = businessDone;
+    d._highCount = highCount;
+
+    d._buckets = buckets;
+    for (final entry in bucketLists.entries) {
+      d._buckets[entry.key] = _DayBucket(
+        entry.value,
+        entry.value.length,
+        bucketPending[entry.key] ?? 0,
+      );
+    }
+
+    return d;
+  }
+
+  static List<TodoTask> _sortTasksCopy(List<TodoTask> list) {
+    final copy = List<TodoTask>.from(list);
+    copy.sort((a, b) {
+      if (a.isCompleted != b.isCompleted) {
+        return a.isCompleted ? 1 : -1;
+      }
+      final timeCmp = a.dueDate.compareTo(b.dueDate);
+      if (timeCmp != 0) return timeCmp;
+      return b.priority.index.compareTo(a.priority.index);
+    });
+    return copy;
+  }
+
+  late List<TodoTask> _todayPending;
+  late List<TodoTask> _todayCompleted;
+  late List<TodoTask> _yesterdayUnfinished;
+  late List<TodoTask> _allOverdue;
+  late List<TodoTask> _upcoming;
+  late List<TodoTask> _pendingAll;
+  late List<TodoTask> _completedAll;
+  late int _total;
+  late int _completedCount;
+  late int _pendingCount;
+  late int _overdueCount;
+  late int _personalTotal;
+  late int _personalDone;
+  late int _businessTotal;
+  late int _businessDone;
+  late int _highCount;
+  late Map<int, _DayBucket> _buckets;
+
+  List<TodoTask> sortedForBucket(int key) {
+    final bucket = _buckets[key];
+    if (bucket == null) return const [];
+    return bucket._sorted ??= _sortTasksCopy(bucket.tasks);
+  }
 }
 
 class TaskStore extends ChangeNotifier {
@@ -65,6 +238,10 @@ class TaskStore extends ChangeNotifier {
   static const String _userNameKey = 'dps_todo_username';
   static const String _cfDismissedDateKey = 'dps_todo_cf_dismissed';
 
+  // Thresholds for moving heavy serialization onto a background isolate.
+  static const int _isolateEncodeTaskThreshold = 400;
+  static const int _isolateDecodeLengthThreshold = 200 * 1024;
+
   final SharedPreferences? _prefs;
   final DateTime Function() _nowProvider;
   final SyncService _syncService;
@@ -84,6 +261,12 @@ class TaskStore extends ChangeNotifier {
   ThemePreference _themePreference = ThemePreference.system;
   String _userName = '';
   String? _loadWarning;
+
+  // ── Derived-view cache ───────────────────────────────────────────────────
+  _Derived? _derived;
+  int _derivedTasksEpoch = 0;
+  int _tasksEpoch = 0;
+  bool _startupSyncDone = false;
 
   /// ISO date string (yyyy-MM-dd) of the last day the carry-forward prompt
   /// was dismissed by the user.
@@ -105,6 +288,17 @@ class TaskStore extends ChangeNotifier {
   ThemePreference get themePreference => _themePreference;
   String get userName => _userName;
   String? get loadWarning => _loadWarning;
+
+  _Derived get _view {
+    final cached = _derived;
+    if (cached != null && _derivedTasksEpoch == _tasksEpoch) return cached;
+    final built = _Derived.build(_tasks, now);
+    _derived = built;
+    _derivedTasksEpoch = _tasksEpoch;
+    return built;
+  }
+
+  void _invalidateDerived() => _tasksEpoch++;
 
   void clearLoadWarning() {
     if (_loadWarning == null) return;
@@ -184,25 +378,30 @@ class TaskStore extends ChangeNotifier {
         var usedEnumFallback = false;
 
         try {
-          final decoded = jsonDecode(rawTasks);
-          if (decoded is! List) {
-            hadCorruption = true;
+          // Large payloads decode on a background isolate so startup never
+          // blocks the UI thread parsing thousands of tasks.
+          final List<dynamic> decoded;
+          if (!kIsWeb &&
+              rawTasks.length >= _isolateDecodeLengthThreshold &&
+              _tasks.isEmpty) {
+            decoded = await compute(decodeTasksPayload, rawTasks);
           } else {
-            for (final item in decoded) {
-              if (item is! Map<String, dynamic>) {
-                hadCorruption = true;
-                skippedCount++;
-                continue;
-              }
-              if (_hasUnknownEnum(item)) {
-                usedEnumFallback = true;
-              }
-              try {
-                parsed.add(TodoTask.fromJson(item));
-              } catch (_) {
-                hadCorruption = true;
-                skippedCount++;
-              }
+            decoded = jsonDecode(rawTasks) as List<dynamic>;
+          }
+          for (final item in decoded) {
+            if (item is! Map<String, dynamic>) {
+              hadCorruption = true;
+              skippedCount++;
+              continue;
+            }
+            if (_hasUnknownEnum(item)) {
+              usedEnumFallback = true;
+            }
+            try {
+              parsed.add(TodoTask.fromJson(item));
+            } catch (_) {
+              hadCorruption = true;
+              skippedCount++;
             }
           }
         } catch (_) {
@@ -261,6 +460,7 @@ class TaskStore extends ChangeNotifier {
 
         _tasks = normalized;
         _tombstones = _loadTombstones(prefs);
+        _invalidateDerived();
 
         if (hadCorruption || idsChanged || syncMetaChanged) {
           await _persistTasks();
@@ -274,7 +474,6 @@ class TaskStore extends ChangeNotifier {
         }
 
         await _syncService.loadConfig();
-        await _syncNotifications();
         notifyListeners();
         return;
       }
@@ -287,8 +486,18 @@ class TaskStore extends ChangeNotifier {
     }
 
     _tasks = [];
+    _invalidateDerived();
     await _persistTasks();
     notifyListeners();
+  }
+
+  /// Runs the startup-time notification reconciliation and Sheets sync
+  /// bootstrap. Deferred out of [load] so app startup paints the first frame
+  /// before any heavy scheduling/network bootstrap executes.
+  Future<void> runStartupSync() async {
+    if (_startupSyncDone) return;
+    _startupSyncDone = true;
+    await _syncNotifications();
   }
 
   Map<String, TodoTask> _loadTombstones(SharedPreferences prefs) {
@@ -326,80 +535,38 @@ class TaskStore extends ChangeNotifier {
         isUnknown(TaskRecurrence.values, json['recurrence']);
   }
 
-  // ── Computed views ───────────────────────────────────────────────────────
+  // ── Computed views (memoized snapshot) ───────────────────────────────────
 
-  List<TodoTask> get todayPendingTasks {
-    final current = now;
-    return _sortTasks(
-      _tasks.where((t) => !t.isCompleted && t.isDueToday(current)).toList(),
-    );
-  }
+  List<TodoTask> get todayPendingTasks => _view._todayPending;
+  List<TodoTask> get todayCompletedTasks => _view._todayCompleted;
+  List<TodoTask> get yesterdayUnfinishedTasks => _view._yesterdayUnfinished;
+  List<TodoTask> get allOverdueTasks => _view._allOverdue;
+  List<TodoTask> get upcomingTasks => _view._upcoming;
+  List<TodoTask> get pendingTasks => _view._pendingAll;
+  List<TodoTask> get completedTasks => _view._completedAll;
 
-  List<TodoTask> get todayCompletedTasks {
-    final current = now;
-    return _sortTasks(
-      _tasks.where((t) => t.isCompleted && t.isDueToday(current)).toList(),
-    );
-  }
+  List<TodoTask> tasksForDate(DateTime date) =>
+      _view.sortedForBucket(dateOnly(date).millisecondsSinceEpoch);
 
-  List<TodoTask> get yesterdayUnfinishedTasks {
-    final current = now;
-    return _sortTasks(
-      _tasks.where((t) => t.isFromYesterday(current)).toList(),
-    );
-  }
+  int taskCountForDate(DateTime date) =>
+      _view._buckets[dateOnly(date).millisecondsSinceEpoch]?.total ?? 0;
 
-  List<TodoTask> get allOverdueTasks {
-    final current = now;
-    return _sortTasks(
-      _tasks.where((t) => t.isOverdue(current)).toList(),
-    );
-  }
-
-  List<TodoTask> get upcomingTasks {
-    final current = now;
-    final today = dateOnly(current);
-    return _sortTasks(
-      _tasks
-          .where(
-            (t) => !t.isCompleted && dateOnly(t.dueDate).isAfter(today),
-          )
-          .toList(),
-    );
-  }
-
-  List<TodoTask> get pendingTasks {
-    return _sortTasks(_tasks.where((t) => !t.isCompleted).toList());
-  }
-
-  List<TodoTask> get completedTasks {
-    final list = _tasks.where((t) => t.isCompleted).toList()
-      ..sort((a, b) => (b.completedAt ?? b.dueDate)
-          .compareTo(a.completedAt ?? a.dueDate));
-    return list;
-  }
-
-  List<TodoTask> tasksForDate(DateTime date) {
-    return _sortTasks(
-      _tasks.where((t) => isSameDay(t.dueDate, date)).toList(),
-    );
-  }
-
-  int taskCountForDate(DateTime date) {
-    return _tasks.where((t) => isSameDay(t.dueDate, date)).length;
-  }
-
-  int pendingCountForDate(DateTime date) {
-    return _tasks
-        .where((t) => !t.isCompleted && isSameDay(t.dueDate, date))
-        .length;
-  }
+  int pendingCountForDate(DateTime date) =>
+      _view._buckets[dateOnly(date).millisecondsSinceEpoch]?.pending ?? 0;
 
   // Insight stats
-  int get totalTasks => _tasks.length;
-  int get completedCount => _tasks.where((t) => t.isCompleted).length;
-  int get pendingCount => _tasks.where((t) => !t.isCompleted).length;
-  int get overdueCount => _tasks.where((t) => t.isOverdue(now)).length;
+  int get totalTasks => _view._total;
+  int get completedCount => _view._completedCount;
+  int get pendingCount => _view._pendingCount;
+  int get overdueCount => _view._overdueCount;
+
+  // Cached category/priority stats used by screen headers so builds avoid
+  // re-scanning the full task list for chip counts.
+  int get highPriorityCount => _view._highCount;
+  int get personalTaskCount => _view._personalTotal;
+  int get personalCompletedCount => _view._personalDone;
+  int get businessTaskCount => _view._businessTotal;
+  int get businessCompletedCount => _view._businessDone;
 
   // ── Mutations ────────────────────────────────────────────────────────────
 
@@ -438,12 +605,14 @@ class TaskStore extends ChangeNotifier {
       ],
     );
     _tasks = [..._tasks, task];
+    _invalidateDerived();
     await _persistTasks();
     await _queueAndSync([task.id]);
 
+    // Targeted reminder scheduling only — a full notification sync would
+    // rescan and re-plan every task for a single-task change.
     if (_notificationsEnabled) {
       await _scheduleReminderFor(task);
-      await _syncNotifications();
     }
     notifyListeners();
   }
@@ -482,15 +651,16 @@ class TaskStore extends ChangeNotifier {
       updatedAt: now,
     );
     _tasks[index] = saved;
+    _invalidateDerived();
     await _persistTasks();
     await _queueAndSync([saved.id]);
 
+    // Targeted cancel + reschedule for this task only.
     await NotificationService.instance
         .cancelTaskReminder(saved.notificationId);
     if (_notificationsEnabled && !saved.isCompleted) {
       await _scheduleReminderFor(saved);
     }
-    await _syncNotifications();
     notifyListeners();
   }
 
@@ -562,6 +732,7 @@ class TaskStore extends ChangeNotifier {
       createdAt: task.createdAt ?? task.originalDueDate,
       updatedAt: current,
     );
+    _invalidateDerived();
 
     if (nextCompleted) {
       await NotificationService.instance
@@ -576,85 +747,109 @@ class TaskStore extends ChangeNotifier {
       touchedIds.add(generatedNextId);
     }
     await _queueAndSync(touchedIds);
-    await _syncNotifications();
     notifyListeners();
   }
 
   Future<void> deleteTask(String id) async {
-    final task = _tasks.firstWhere(
-      (t) => t.id == id,
-      orElse: () => throw StateError('Task not found'),
-    );
+    final index = _tasks.indexWhere((t) => t.id == id);
+    if (index == -1) return;
+    final task = _tasks[index];
     final current = now;
     await NotificationService.instance
         .cancelTaskReminder(task.notificationId);
-    _tasks.removeWhere((t) => t.id == id);
+    _tasks.removeAt(index);
     _tombstones[id] = task.copyWith(
       deletedAt: current,
       updatedAt: current,
       createdAt: task.createdAt ?? task.originalDueDate,
     );
+    _invalidateDerived();
     await _persistTasks();
     await _persistTombstones();
     await _queueAndSync([id]);
-    await _syncNotifications();
     notifyListeners();
   }
 
   // ── Rescheduling & carry-forward ─────────────────────────────────────────
 
+  /// Applies rescheduling for [ids] onto [newDate] as ONE persisted batch:
+  /// one storage write, one sync-queue write, one targeted notification
+  /// reconcile, and one listener notification — regardless of how many ids
+  /// are moved. Returns task id -> previous due date for undo support.
+  Future<Map<String, DateTime>> _rescheduleIds(
+    Iterable<String> ids,
+    DateTime newDate,
+  ) async {
+    final indexById = <String, int>{
+      for (var i = 0; i < _tasks.length; i++) _tasks[i].id: i,
+    };
+    final current = now;
+    final previousDates = <String, DateTime>{};
+    final changed = <TodoTask>[];
+
+    for (final id in ids) {
+      final index = indexById[id];
+      if (index == null) continue;
+
+      final task = _tasks[index];
+      final target = DateTime(
+        newDate.year,
+        newDate.month,
+        newDate.day,
+        task.dueDate.hour,
+        task.dueDate.minute,
+      );
+
+      // Skip duplicate rescheduling when the day is unchanged.
+      if (isSameDay(task.dueDate, target)) continue;
+
+      final dateFmt = DateFormat('MMM d, yyyy').format(target);
+      final history = List<TaskHistoryEntry>.from(task.history)
+        ..add(
+          TaskHistoryEntry(
+            timestamp: current,
+            action: 'Rescheduled to $dateFmt',
+          ),
+        );
+
+      final updated = task.copyWith(
+        dueDate: target,
+        history: history,
+        createdAt: task.createdAt ?? task.originalDueDate,
+        updatedAt: current,
+      );
+      _tasks[index] = updated;
+      previousDates[updated.id] = task.dueDate;
+      changed.add(updated);
+    }
+
+    if (changed.isEmpty) return previousDates;
+
+    _invalidateDerived();
+    await _persistTasks();
+    await _queueAndSync(previousDates.keys.toList());
+
+    // Targeted reconcile: cancel each stale reminder, then schedule the
+    // fresh ones honouring updated due date/time and existing reminder
+    // preferences. Tasks moved into the past simply skip scheduling.
+    for (final updated in changed) {
+      await NotificationService.instance
+          .cancelTaskReminder(updated.notificationId);
+      if (_notificationsEnabled && !updated.isCompleted) {
+        await _scheduleReminderFor(updated);
+      }
+    }
+
+    notifyListeners();
+    return previousDates;
+  }
+
   /// Reschedules a single task to [newDate], preserving its time of day and
   /// all other fields. Returns the previous due date so callers can offer an
   /// undo action, or null when nothing changed (missing task / same day).
   Future<DateTime?> rescheduleTask(String id, DateTime newDate) async {
-    final index = _tasks.indexWhere((t) => t.id == id);
-    if (index == -1) return null;
-
-    final task = _tasks[index];
-    final target = DateTime(
-      newDate.year,
-      newDate.month,
-      newDate.day,
-      task.dueDate.hour,
-      task.dueDate.minute,
-    );
-
-    // Prevent duplicate rescheduling when the day is unchanged.
-    if (isSameDay(task.dueDate, target)) return null;
-
-    final previousDue = task.dueDate;
-    final dateFmt = DateFormat('MMM d, yyyy').format(target);
-    final history = List<TaskHistoryEntry>.from(task.history)
-      ..add(
-        TaskHistoryEntry(
-          timestamp: now,
-          action: 'Rescheduled to $dateFmt',
-        ),
-      );
-
-    final updated = task.copyWith(
-      dueDate: target,
-      history: history,
-      createdAt: task.createdAt ?? task.originalDueDate,
-      updatedAt: now,
-    );
-    _tasks[index] = updated;
-    await _persistTasks();
-    await _queueAndSync([updated.id]);
-
-    // Notification lifecycle: cancel the stale reminder, then schedule a
-    // fresh one honouring the new due date/time and existing reminder prefs.
-    // Works even when notifications are disabled — cancelling is harmless and
-    // scheduling is skipped.
-    await NotificationService.instance
-        .cancelTaskReminder(updated.notificationId);
-    if (_notificationsEnabled && !updated.isCompleted) {
-      await _scheduleReminderFor(updated);
-    }
-    await _syncNotifications();
-
-    notifyListeners();
-    return previousDue;
+    final previousDates = await _rescheduleIds([id], newDate);
+    return previousDates[id];
   }
 
   /// Reschedules several tasks to the same [newDate] in a single persisted
@@ -662,16 +857,8 @@ class TaskStore extends ChangeNotifier {
   Future<Map<String, DateTime>> rescheduleTasks(
     List<String> ids,
     DateTime newDate,
-  ) async {
-    final previousDates = <String, DateTime>{};
-    for (final id in ids) {
-      final previous = await rescheduleTask(id, newDate);
-      if (previous != null) {
-        final task = _tasks.firstWhere((t) => t.id == id);
-        previousDates[task.id] = previous;
-      }
-    }
-    return previousDates;
+  ) {
+    return _rescheduleIds(ids, newDate);
   }
 
   /// Moves every unfinished task from before today onto today's date.
@@ -683,8 +870,14 @@ class TaskStore extends ChangeNotifier {
 
   /// Restores due dates captured from a previous reschedule operation.
   Future<void> restoreDueDates(Map<String, DateTime> dates) async {
+    // Group by target date so all tasks landing on the same day are applied
+    /// in one batched write.
+    final byDate = <DateTime, List<String>>{};
     for (final entry in dates.entries) {
-      await rescheduleTask(entry.key, entry.value);
+      byDate.putIfAbsent(dateOnly(entry.value), () => []).add(entry.key);
+    }
+    for (final entry in byDate.entries) {
+      await _rescheduleIds(entry.value, entry.key);
     }
   }
 
@@ -717,6 +910,7 @@ class TaskStore extends ChangeNotifier {
       clearedIds.add(t.id);
     }
     _tasks.removeWhere((t) => t.isCompleted);
+    _invalidateDerived();
     await _persistTasks();
     if (clearedIds.isNotEmpty) {
       await _persistTombstones();
@@ -782,6 +976,7 @@ class TaskStore extends ChangeNotifier {
     }
 
     _tasks = updatedList;
+    _invalidateDerived();
     await _persistTasks();
     await _persistTombstones();
     if (touchedIds.isNotEmpty) {
@@ -806,6 +1001,7 @@ class TaskStore extends ChangeNotifier {
       clearedIds.add(t.id);
     }
     _tasks = [];
+    _invalidateDerived();
     await _persistTasks();
     if (clearedIds.isNotEmpty) {
       await _persistTombstones();
@@ -934,6 +1130,7 @@ class TaskStore extends ChangeNotifier {
 
     if (changedCount > 0) {
       _tasks = updatedList.where((t) => t.deletedAt == null).toList();
+      _invalidateDerived();
       await _persistTasks();
       await _persistTombstones();
       await _syncNotifications();
@@ -1084,7 +1281,14 @@ class TaskStore extends ChangeNotifier {
   Future<void> _persistTasks() async {
     final prefs = _prefs;
     if (prefs != null) {
-      final encoded = jsonEncode(_tasks.map((t) => t.toJson()).toList());
+      // Large datasets encode on a background isolate; small writes stay on
+      // the UI thread where isolate spawn overhead would dominate.
+      final String encoded;
+      if (!kIsWeb && _tasks.length >= _isolateEncodeTaskThreshold) {
+        encoded = await compute(encodeTasksPayload, List.of(_tasks));
+      } else {
+        encoded = encodeTasksPayload(_tasks);
+      }
       await prefs.setString(_tasksKey, encoded);
       await prefs.setInt(_nextNotificationIdKey, _nextNotificationId);
     }
@@ -1131,17 +1335,5 @@ class TaskStore extends ChangeNotifier {
           date.minute,
         );
     }
-  }
-
-  List<TodoTask> _sortTasks(List<TodoTask> list) {
-    list.sort((a, b) {
-      if (a.isCompleted != b.isCompleted) {
-        return a.isCompleted ? 1 : -1;
-      }
-      final timeCmp = a.dueDate.compareTo(b.dueDate);
-      if (timeCmp != 0) return timeCmp;
-      return b.priority.index.compareTo(a.priority.index);
-    });
-    return list;
   }
 }

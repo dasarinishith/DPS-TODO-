@@ -4,6 +4,11 @@ import 'package:intl/intl.dart';
 import '../models/task.dart';
 import '../theme/app_theme.dart';
 
+// Module-level DateFormat instances; constructing a DateFormat per-build
+// on every visible task row is measurably expensive at list sizes > 50.
+final _timeFmt = DateFormat('h:mm a');
+final _shortDateFmt = DateFormat('MMM d');
+
 class TaskRow extends StatefulWidget {
   const TaskRow({
     super.key,
@@ -88,25 +93,25 @@ class _TaskRowState extends State<TaskRow>
           FilledButton(
             onPressed: () => Navigator.of(ctx).pop(true),
             style: FilledButton.styleFrom(
-              backgroundColor: context.clrDanger,
+              backgroundColor: ctx.clrDanger,
             ),
             child: const Text('Delete'),
           ),
         ],
       ),
     );
-    if (confirmed ?? false) {
+    if (mounted && (confirmed ?? false)) {
       widget.onDelete?.call();
     }
   }
 
   String _formatDue(DateTime due, DateTime now) {
-    final timeStr = DateFormat('h:mm a').format(due);
+    final timeStr = _timeFmt.format(due);
     if (isSameDay(due, now)) return 'Today, $timeStr';
     if (isSameDay(due, dateOnly(now).add(const Duration(days: 1)))) {
       return 'Tomorrow, $timeStr';
     }
-    return '${DateFormat('MMM d').format(due)}, $timeStr';
+    return '${_shortDateFmt.format(due)}, $timeStr';
   }
 
   Color _stripeColor(TodoTask task) {
@@ -257,7 +262,7 @@ class _TaskRowState extends State<TaskRow>
                                   child: Text(
                                     widget.showDate
                                         ? _formatDue(task.dueDate, widget.now)
-                                        : 'Today, ${DateFormat('h:mm a').format(task.dueDate)}',
+                                        : 'Today, ${_timeFmt.format(task.dueDate)}',
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
                                     style: TextStyle(

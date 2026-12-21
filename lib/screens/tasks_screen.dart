@@ -9,6 +9,11 @@ import '../theme/app_theme.dart';
 import '../widgets/add_task_sheet.dart';
 import '../widgets/reschedule_sheet.dart';
 
+// Module-level DateFormat instances reused across all task card items so
+// the same formatter object is not reallocated per-row during each build.
+final _cardTimeFmt = DateFormat('h:mm a');
+final _cardShortDateFmt = DateFormat('MMM d');
+
 enum _TaskFilter {
   all('All'),
   today('Today'),
@@ -550,12 +555,12 @@ class _TaskCardItem extends StatelessWidget {
   final VoidCallback onDelete;
 
   String _formatDue(DateTime due, DateTime now) {
-    final timeStr = DateFormat('h:mm a').format(due);
+    final timeStr = _cardTimeFmt.format(due);
     if (isSameDay(due, now)) return 'Today, $timeStr';
     if (isSameDay(due, dateOnly(now).add(const Duration(days: 1)))) {
       return 'Tomorrow, $timeStr';
     }
-    return '${DateFormat('MMM d').format(due)}, $timeStr';
+    return '${_cardShortDateFmt.format(due)}, $timeStr';
   }
 
   Color _stripeColor() {

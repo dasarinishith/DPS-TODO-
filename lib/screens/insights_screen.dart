@@ -12,25 +12,19 @@ class InsightsScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final now = store.now;
-    final tasks = store.tasks;
-    final total = tasks.length;
-    final completed = tasks.where((t) => t.isCompleted).length;
-    final overdue = tasks.where((t) => t.isOverdue(now)).length;
-    final pending = total - completed;
+    // Use pre-computed store counts (memoised in _Derived) instead of
+    // re-scanning store.tasks on every build.
+    final total = store.totalTasks;
+    final completed = store.completedCount;
+    final overdue = store.overdueCount;
+    final pending = store.pendingCount;
     final completionRate =
         total == 0 ? 0 : ((completed / total) * 100).round();
 
-    final personalTotal =
-        tasks.where((t) => t.category == TaskCategory.personal).length;
-    final personalDone = tasks
-        .where((t) => t.category == TaskCategory.personal && t.isCompleted)
-        .length;
-
-    final businessTotal =
-        tasks.where((t) => t.category == TaskCategory.business).length;
-    final businessDone = tasks
-        .where((t) => t.category == TaskCategory.business && t.isCompleted)
-        .length;
+    final personalTotal = store.personalTaskCount;
+    final personalDone = store.personalCompletedCount;
+    final businessTotal = store.businessTaskCount;
+    final businessDone = store.businessCompletedCount;
 
     final today = dateOnly(now);
     final last7Days = List.generate(
