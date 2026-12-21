@@ -61,6 +61,11 @@ class NotificationService {
   static const String _channelDesc =
       'Scheduled reminders for DPS TODO tasks';
 
+  static const String _alarmChannelId = 'dps_todo_alarms';
+  static const String _alarmChannelName = 'Task Alarms';
+  static const String _alarmChannelDesc =
+      'Loud ringing alarms for important DPS TODO tasks';
+
   // ── Initialisation ──────────────────────────────────────────────────────
 
   Future<void> init() async {
@@ -130,6 +135,17 @@ class NotificationService {
       enableVibration: true,
     );
     await android.createNotificationChannel(channel);
+
+    const alarmChannel = AndroidNotificationChannel(
+      _alarmChannelId,
+      _alarmChannelName,
+      description: _alarmChannelDesc,
+      importance: Importance.max,
+      playSound: true,
+      enableVibration: true,
+      audioAttributesUsage: AudioAttributesUsage.alarm,
+    );
+    await android.createNotificationChannel(alarmChannel);
   }
 
   // ── Permission handling ─────────────────────────────────────────────────
@@ -217,6 +233,7 @@ class NotificationService {
       title: task.title,
       body: _buildBody(task),
       scheduledTime: notifyAt,
+      isAlarm: task.isAlarm,
     );
   }
 
@@ -254,6 +271,7 @@ class NotificationService {
       title: task.title,
       body: _buildBody(task),
       scheduledTime: notifyAt,
+      isAlarm: task.isAlarm,
     );
   }
 
@@ -390,6 +408,7 @@ class NotificationService {
           title: item.task.title,
           body: _buildBody(item.task),
           scheduledTime: item.notifyAt,
+          isAlarm: item.task.isAlarm,
         );
       }
     } catch (e, st) {
@@ -418,34 +437,52 @@ class NotificationService {
     required String title,
     required String body,
     required DateTime scheduledTime,
+    bool isAlarm = false,
   }) async {
     try {
       final scheduledTz = tz.TZDateTime.from(scheduledTime, tz.local);
 
-      const androidDetails = AndroidNotificationDetails(
-        _channelId,
-        _channelName,
-        channelDescription: _channelDesc,
-        importance: Importance.high,
-        priority: Priority.high,
-        ticker: 'DPS TODO reminder',
-        styleInformation: BigTextStyleInformation(''),
-      );
+      final androidDetails = isAlarm
+          ? AndroidNotificationDetails(
+              _alarmChannelId,
+              _alarmChannelName,
+              channelDescription: _alarmChannelDesc,
+              importance: Importance.max,
+              priority: Priority.max,
+              category: AndroidNotificationCategory.alarm,
+              audioAttributesUsage: AudioAttributesUsage.alarm,
+              fullScreenIntent: true,
+              autoCancel: true,
+              additionalFlags: Int32List.fromList(const [4]), // FLAG_INSISTENT
+              ticker: 'DPS TODO alarm',
+              styleInformation: const BigTextStyleInformation(''),
+            )
+          : const AndroidNotificationDetails(
+              _channelId,
+              _channelName,
+              channelDescription: _channelDesc,
+              importance: Importance.high,
+              priority: Priority.high,
+              ticker: 'DPS TODO reminder',
+              styleInformation: BigTextStyleInformation(''),
+            );
       const darwinDetails = DarwinNotificationDetails(
         presentAlert: true,
         presentBadge: true,
         presentSound: true,
       );
-      const details = NotificationDetails(
+      final details = NotificationDetails(
         android: androidDetails,
         iOS: darwinDetails,
         macOS: darwinDetails,
       );
 
-      var scheduleMode = AndroidScheduleMode.inexactAllowWhileIdle;
+      var scheduleMode = isAlarm
+          ? AndroidScheduleMode.alarmClock
+          : AndroidScheduleMode.inexactAllowWhileIdle;
       final android = _plugin.resolvePlatformSpecificImplementation<
           AndroidFlutterLocalNotificationsPlugin>();
-      if (android != null) {
+      if (android != null && !isAlarm) {
         try {
           final canExact = await android.canScheduleExactNotifications();
           if (canExact == true) {

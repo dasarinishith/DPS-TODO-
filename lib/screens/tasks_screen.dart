@@ -1,5 +1,3 @@
-import 'dart:math' as math;
-
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 
@@ -192,40 +190,20 @@ class _TasksScreenState extends State<TasksScreen> {
       _TaskFilter.overdue,
     ];
 
-    return Stack(
-      children: [
-        // ── Scenery asset (matches Home screen: day / evening / night) ───
-        Positioned(
-          top: 16,
-          right: -16,
-          width: 228,
-          child: IgnorePointer(
-            child: Opacity(
-              opacity: context.isDark ? 0.72 : 1.0,
-              child: Image.asset(
-                _headerSceneryAsset(now),
-                fit: BoxFit.contain,
-                alignment: Alignment.topRight,
-                semanticLabel: 'Header landscape illustration',
-              ),
-            ),
-          ),
+    return SafeArea(
+      bottom: false,
+      child: ListView(
+        padding: const EdgeInsets.fromLTRB(
+          AppTokens.xl,
+          AppTokens.sm,
+          AppTokens.xl,
+          116,
         ),
-
-        SafeArea(
-          bottom: false,
-          child: ListView(
-            padding: const EdgeInsets.fromLTRB(
-              AppTokens.xl,
-              AppTokens.sm,
-              AppTokens.xl,
-              116,
-            ),
-            children: [
-              // ── Brand row (mobile; desktop shows it in sidebar) ────────
-              if (!isDesktop)
-                Padding(
-                  padding: const EdgeInsets.only(top: 4, bottom: 24),
+        children: [
+          // ── Brand row (mobile; desktop shows it in sidebar) ────────
+          if (!isDesktop)
+            Padding(
+              padding: const EdgeInsets.only(top: 4, bottom: 18),
               child: Row(
                 children: [
                   ClipOval(
@@ -536,13 +514,13 @@ class _TasksScreenState extends State<TasksScreen> {
             ),
           ],
 
-          // ── Calm sunset hills footer ───────────────────────────────────
+          // ── Time-of-day scenery footer ("That's everything for now") ──
           const SizedBox(height: 36),
-          const _EndOfListIllustration(),
-            ],
+          _EndOfListIllustration(
+            assetPath: _headerSceneryAsset(now),
           ),
-        ),
-      ],
+        ],
+      ),
     );
   }
 }
@@ -904,20 +882,24 @@ class _SearchEmptyState extends StatelessWidget {
   }
 }
 
-// ── Minimal sunset hills illustration ("That's everything for now") ───────
+// ── Time-of-day scenery illustration ("That's everything for now") ────────
 
 class _EndOfListIllustration extends StatelessWidget {
-  const _EndOfListIllustration();
+  const _EndOfListIllustration({required this.assetPath});
+
+  final String assetPath;
 
   @override
   Widget build(BuildContext context) {
     return Column(
       children: [
-        SizedBox(
-          width: 196,
-          height: 86,
-          child: CustomPaint(
-            painter: _SunsetHillsPainter(isDark: context.isDark),
+        Opacity(
+          opacity: context.isDark ? 0.78 : 1.0,
+          child: Image.asset(
+            assetPath,
+            width: 220,
+            fit: BoxFit.contain,
+            semanticLabel: 'Time-of-day landscape illustration',
           ),
         ),
         const SizedBox(height: 10),
@@ -932,82 +914,4 @@ class _EndOfListIllustration extends StatelessWidget {
       ],
     );
   }
-}
-
-class _SunsetHillsPainter extends CustomPainter {
-  const _SunsetHillsPainter({required this.isDark});
-  final bool isDark;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final w = size.width;
-    final h = size.height;
-
-    final sunCenter = Offset(w * 0.56, h * 0.54);
-    const sunRadius = 21.0;
-
-    // Warm sun rays
-    final rayPaint = Paint()
-      ..color = AppColors.warningLight.withValues(alpha: isDark ? 0.65 : 0.9)
-      ..strokeWidth = 3
-      ..strokeCap = StrokeCap.round;
-    const angles = [-2.55, -2.05, -1.57, -1.10, -0.60];
-    for (final angle in angles) {
-      final start = Offset(
-        sunCenter.dx + (sunRadius + 6) * math.cos(angle),
-        sunCenter.dy + (sunRadius + 6) * math.sin(angle),
-      );
-      final end = Offset(
-        sunCenter.dx + (sunRadius + 13) * math.cos(angle),
-        sunCenter.dy + (sunRadius + 13) * math.sin(angle),
-      );
-      canvas.drawLine(start, end, rayPaint);
-    }
-
-    // Soft rising sun disc
-    final sunPaint = Paint()
-      ..shader = LinearGradient(
-        begin: Alignment.topCenter,
-        end: Alignment.bottomCenter,
-        colors: [
-          AppColors.warningLight.withValues(alpha: isDark ? 0.75 : 0.95),
-          AppColors.warning.withValues(alpha: isDark ? 0.45 : 0.65),
-        ],
-      ).createShader(Rect.fromCircle(center: sunCenter, radius: sunRadius));
-    canvas.drawCircle(sunCenter, sunRadius, sunPaint);
-
-    // Back soft teal ridge
-    final back = Path()
-      ..moveTo(w * 0.02, h * 0.95)
-      ..quadraticBezierTo(w * 0.25, h * 0.52, w * 0.44, h * 0.68)
-      ..quadraticBezierTo(w * 0.68, h * 0.48, w * 0.96, h * 0.95)
-      ..close();
-    canvas.drawPath(
-      back,
-      Paint()
-        ..color = AppColors.primaryLight.withValues(alpha: isDark ? 0.28 : 0.35),
-    );
-
-    // Front teal mountain peak
-    final front = Path()
-      ..moveTo(w * 0.14, h * 0.95)
-      ..quadraticBezierTo(w * 0.46, h * 0.36, w * 0.80, h * 0.95)
-      ..close();
-    canvas.drawPath(
-      front,
-      Paint()
-        ..shader = LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          colors: [
-            AppColors.primaryLight.withValues(alpha: isDark ? 0.55 : 0.75),
-            AppColors.primary.withValues(alpha: isDark ? 0.40 : 0.55),
-          ],
-        ).createShader(Rect.fromLTWH(0, h * 0.40, w, h * 0.55)),
-    );
-  }
-
-  @override
-  bool shouldRepaint(covariant _SunsetHillsPainter oldDelegate) =>
-      oldDelegate.isDark != isDark;
 }

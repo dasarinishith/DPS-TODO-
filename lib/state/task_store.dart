@@ -582,6 +582,7 @@ class TaskStore extends ChangeNotifier {
     required TaskCategory category,
     String description = '',
     TaskReminder reminder = TaskReminder.none,
+    bool isAlarm = false,
     TaskRecurrence recurrence = TaskRecurrence.none,
   }) async {
     final current = now;
@@ -596,6 +597,7 @@ class TaskStore extends ChangeNotifier {
       category: category,
       description: description.trim(),
       reminder: reminder,
+      isAlarm: isAlarm,
       recurrence: recurrence,
       notificationId: _allocateNotificationId(usedIds),
       recurrenceAnchorDay:

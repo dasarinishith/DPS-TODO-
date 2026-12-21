@@ -164,6 +164,7 @@ class TodoTask {
     this.completedAt,
     this.description = '',
     this.reminder = TaskReminder.none,
+    this.isAlarm = false,
     this.recurrence = TaskRecurrence.none,
     this.history = const [],
     int? notificationId,
@@ -186,6 +187,7 @@ class TodoTask {
   final DateTime? completedAt;
   final String description;
   final TaskReminder reminder;
+  final bool isAlarm;
   final TaskRecurrence recurrence;
   final List<TaskHistoryEntry> history;
   final int? _notificationId;
@@ -267,6 +269,7 @@ class TodoTask {
     bool clearCompletedAt = false,
     String? description,
     TaskReminder? reminder,
+    bool? isAlarm,
     TaskRecurrence? recurrence,
     List<TaskHistoryEntry>? history,
     int? notificationId,
@@ -290,6 +293,7 @@ class TodoTask {
       completedAt: clearCompletedAt ? null : (completedAt ?? this.completedAt),
       description: description ?? this.description,
       reminder: reminder ?? this.reminder,
+      isAlarm: isAlarm ?? this.isAlarm,
       recurrence: recurrence ?? this.recurrence,
       history: history ?? this.history,
       notificationId: notificationId ?? _notificationId,
@@ -316,6 +320,7 @@ class TodoTask {
         'completedAt': completedAt?.toIso8601String(),
         'description': description,
         'reminder': reminder.name,
+        if (isAlarm) 'isAlarm': true,
         'recurrence': recurrence.name,
         'history': history.map((e) => e.toJson()).toList(),
         if (_notificationId != null) 'notificationId': _notificationId,
@@ -340,6 +345,7 @@ class TodoTask {
         'priority': priority.name,
         'category': category.name,
         'reminder': reminder.name,
+        'isAlarm': isAlarm,
         'recurrence': recurrence.name,
         'isCompleted': isCompleted,
         'completedAt': completedAt?.toIso8601String(),
@@ -409,6 +415,7 @@ class TodoTask {
         json['reminder'] as String?,
         TaskReminder.none,
       ),
+      isAlarm: json['isAlarm'] as bool? ?? false,
       recurrence: enumByNameOrDefault(
         TaskRecurrence.values,
         json['recurrence'] as String?,

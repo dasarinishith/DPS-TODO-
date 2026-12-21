@@ -111,6 +111,7 @@ class _TaskEditorBodyState extends State<_TaskEditorBody> {
   late TaskPriority _priority;
   late TaskCategory _category;
   late TaskReminder _reminder;
+  bool _isAlarm = false;
   late TaskRecurrence _recurrence;
   bool _saving = false;
   bool _editingNotes = false;
@@ -131,6 +132,7 @@ class _TaskEditorBodyState extends State<_TaskEditorBody> {
       _priority = existing.priority;
       _category = existing.category;
       _reminder = existing.reminder;
+      _isAlarm = existing.isAlarm;
       _recurrence = existing.recurrence;
       _editingNotes = existing.description.isNotEmpty;
     } else if (widget.prefilledTask != null) {
@@ -527,6 +529,67 @@ class _TaskEditorBodyState extends State<_TaskEditorBody> {
                     onTap: _pickReminder,
                   ),
                   Divider(height: 1, indent: 14, endIndent: 14, color: context.clrBorder),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 6,
+                    ),
+                    child: Row(
+                      children: [
+                        Icon(
+                          _isAlarm
+                              ? Icons.alarm_on_rounded
+                              : Icons.alarm_outlined,
+                          size: 20,
+                          color: _isAlarm
+                              ? context.clrPrimary
+                              : context.clrTextPrimary,
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                'Ring like alarm',
+                                style: TextStyle(
+                                  fontSize: 15,
+                                  fontWeight: FontWeight.w600,
+                                  color: context.clrTextPrimary,
+                                ),
+                              ),
+                              Text(
+                                _isAlarm
+                                    ? 'Rings continuously until dismissed'
+                                    : 'Standard notification sound',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  color: context.clrTextSecondary,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        Switch(
+                          value: _isAlarm,
+                          onChanged: (val) => setState(() {
+                            _isAlarm = val;
+                            if (val && _reminder == TaskReminder.none) {
+                              _reminder = TaskReminder.atTime;
+                            }
+                          }),
+                          activeThumbColor: Colors.white,
+                          activeTrackColor: context.clrPrimary,
+                          inactiveThumbColor: Colors.white,
+                          inactiveTrackColor:
+                              context.clrTextMuted.withValues(alpha: 0.45),
+                          trackOutlineColor:
+                              WidgetStateProperty.all(Colors.transparent),
+                        ),
+                      ],
+                    ),
+                  ),
+                  Divider(height: 1, indent: 14, endIndent: 14, color: context.clrBorder),
                   _DetailRow(
                     icon: Icons.repeat_rounded,
                     label: 'Repeat:',
@@ -758,6 +821,7 @@ class _TaskEditorBodyState extends State<_TaskEditorBody> {
             category: _category,
             description: _descController.text.trim(),
             reminder: _reminder,
+            isAlarm: _isAlarm,
             recurrence: _recurrence,
           ),
         );
@@ -769,6 +833,7 @@ class _TaskEditorBodyState extends State<_TaskEditorBody> {
           category: _category,
           description: _descController.text.trim(),
           reminder: _reminder,
+          isAlarm: _isAlarm,
           recurrence: _recurrence,
         );
       }
