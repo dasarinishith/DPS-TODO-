@@ -87,6 +87,11 @@ class SyncService extends ChangeNotifier {
   static const String _cursorKey = 'dps_todo_sync_cursor';
   static const String _lastSyncedKey = 'dps_todo_sync_last_at';
   static const String _queueKey = 'dps_todo_sync_queue_v1';
+
+  /// Build-time defaults supplied via `--dart-define` or
+  /// `--dart-define-from-file=sync_config.json` so secrets are never committed.
+  static const String _envSyncUrl = String.fromEnvironment('DPS_SYNC_URL');
+  static const String _envSyncToken = String.fromEnvironment('DPS_SYNC_TOKEN');
   static const Set<String> _appsScriptHosts = {
     'script.google.com',
     'script.googleusercontent.com',
@@ -152,6 +157,15 @@ class SyncService extends ChangeNotifier {
       _cachedToken = await _tokenStore.read();
     } catch (_) {
       _cachedToken = null;
+    }
+
+    // Fall back to build-time defaults when nothing is saved locally yet.
+    if (_webAppUrl.trim().isEmpty && _envSyncUrl.trim().isNotEmpty) {
+      _webAppUrl = _envSyncUrl.trim();
+    }
+    if ((_cachedToken == null || _cachedToken!.trim().isEmpty) &&
+        _envSyncToken.trim().isNotEmpty) {
+      _cachedToken = _envSyncToken.trim();
     }
 
     _status = isConfigured ? SyncStatus.idle : SyncStatus.unconfigured;

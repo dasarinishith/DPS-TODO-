@@ -442,13 +442,27 @@ class NotificationService {
         macOS: darwinDetails,
       );
 
+      var scheduleMode = AndroidScheduleMode.inexactAllowWhileIdle;
+      final android = _plugin.resolvePlatformSpecificImplementation<
+          AndroidFlutterLocalNotificationsPlugin>();
+      if (android != null) {
+        try {
+          final canExact = await android.canScheduleExactNotifications();
+          if (canExact == true) {
+            scheduleMode = AndroidScheduleMode.exactAllowWhileIdle;
+          }
+        } catch (_) {
+          // Fall back cleanly to inexactAllowWhileIdle.
+        }
+      }
+
       await _plugin.zonedSchedule(
         id: id,
         title: title,
         body: body,
         scheduledDate: scheduledTz,
         notificationDetails: details,
-        androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
+        androidScheduleMode: scheduleMode,
         payload: 'dps_todo_task',
       );
 

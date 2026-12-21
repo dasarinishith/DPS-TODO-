@@ -79,14 +79,20 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         );
         widget.store.clearLoadWarning();
       }
-      widget.store.ensureNotificationPermissionPrompted();
-      _checkVoiceAvailability();
-      // Defer startup notification reconciliation and Sheets bootstrap to
-      // after the first frame so the app is interactive before those run.
-      widget.store.runStartupSync();
-      if (widget.store.syncService.isConfigured) {
-        widget.store.syncNow();
-      }
+      // Prompt for notification permission first so Android does not drop it
+      // behind a concurrent speech_to_text initialization request.
+      () async {
+        await widget.store.ensureNotificationPermissionPrompted();
+        if (!mounted) return;
+        await _checkVoiceAvailability();
+        if (!mounted) return;
+        // Defer startup notification reconciliation and Sheets bootstrap to
+        // after the first frame so the app is interactive before those run.
+        await widget.store.runStartupSync();
+        if (widget.store.syncService.isConfigured) {
+          widget.store.syncNow();
+        }
+      }();
     });
   }
 

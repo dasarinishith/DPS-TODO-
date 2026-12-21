@@ -222,61 +222,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
     }
   }
 
-  Future<void> _editSyncUrl() async {
-    if (_busy) return;
-    final value = await showDialog<String>(
-      context: context,
-      builder: (_) => _TextInputDialog(
-        title: 'Google Apps Script URL',
-        labelText: 'HTTPS Web App URL',
-        hintText: 'https://script.google.com/macros/s/…/exec',
-        initialValue: widget.store.syncService.webAppUrl,
-      ),
-    );
-    if (value == null) return;
-
-    setState(() => _busy = true);
-    try {
-      await widget.store.configureSync(url: value);
-      _showSnack(value.trim().isEmpty ? 'Sync URL cleared' : 'Sync URL saved');
-    } on FormatException {
-      _showSnack('Enter a valid HTTPS Google Apps Script URL.');
-    } catch (_) {
-      _showSnack('Unable to save sync settings.');
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
-  }
-
-  Future<void> _editSyncToken() async {
-    if (_busy) return;
-    final value = await showDialog<String>(
-      context: context,
-      builder: (_) => const _TextInputDialog(
-        title: 'Google Apps Script token',
-        labelText: 'Secret token',
-        hintText: 'Leave empty to remove the saved token',
-        obscureText: true,
-      ),
-    );
-    if (value == null) return;
-
-    setState(() => _busy = true);
-    try {
-      await widget.store.configureSync(
-        url: widget.store.syncService.webAppUrl,
-        token: value,
-      );
-      _showSnack(
-        value.trim().isEmpty ? 'Sync token removed' : 'Sync token saved',
-      );
-    } catch (_) {
-      _showSnack('Unable to save sync settings.');
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
-  }
-
   Future<void> _syncNow() async {
     if (_busy) return;
     setState(() => _busy = true);
@@ -706,26 +651,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
           _SurfaceCard(
             child: Column(
               children: [
-                _SettingsValueRow(
-                  icon: Icons.link_rounded,
-                  title: 'Apps Script URL',
-                  value: SyncService.isValidWebAppUrl(
-                    store.syncService.webAppUrl,
-                  )
-                      ? 'Configured'
-                      : 'Not set',
-                  onTap: _editSyncUrl,
-                ),
-                const _RowDivider(),
-                _SettingsValueRow(
-                  icon: Icons.key_rounded,
-                  title: 'Secret token',
-                  value: store.syncService.hasToken
-                      ? 'Saved securely'
-                      : 'Not set',
-                  onTap: _editSyncToken,
-                ),
-                const _RowDivider(),
                 Padding(
                   padding: const EdgeInsets.symmetric(
                     horizontal: 14,
@@ -964,7 +889,6 @@ class _TextInputDialog extends StatefulWidget {
     required this.hintText,
     this.initialValue = '',
     this.textCapitalization = TextCapitalization.none,
-    this.obscureText = false,
   });
 
   final String title;
@@ -972,7 +896,6 @@ class _TextInputDialog extends StatefulWidget {
   final String hintText;
   final String initialValue;
   final TextCapitalization textCapitalization;
-  final bool obscureText;
 
   @override
   State<_TextInputDialog> createState() => _TextInputDialogState();
@@ -1001,7 +924,6 @@ class _TextInputDialogState extends State<_TextInputDialog> {
         controller: _controller,
         autofocus: true,
         textCapitalization: widget.textCapitalization,
-        obscureText: widget.obscureText,
         decoration: InputDecoration(
           labelText: widget.labelText,
           hintText: widget.hintText,

@@ -151,6 +151,22 @@ class _TasksScreenState extends State<TasksScreen> {
     );
   }
 
+  /// Selects the top-right scenery illustration based on the time of day,
+  /// matching the Home screen header:
+  /// - 05:00–16:59: day/afternoon sun & teal mountains
+  /// - 17:00–19:59: evening sunset & clouds
+  /// - 20:00–04:59: night moon & stars
+  String _headerSceneryAsset(DateTime now) {
+    final hour = now.hour;
+    if (hour >= 5 && hour < 17) {
+      return 'assets/images/header_scenery.png';
+    }
+    if (hour >= 17 && hour < 20) {
+      return 'assets/images/header_scenery_evening.png';
+    }
+    return 'assets/images/header_scenery_night.png';
+  }
+
   @override
   Widget build(BuildContext context) {
     final now = widget.store.now;
@@ -176,20 +192,40 @@ class _TasksScreenState extends State<TasksScreen> {
       _TaskFilter.overdue,
     ];
 
-    return SafeArea(
-      bottom: false,
-      child: ListView(
-        padding: const EdgeInsets.fromLTRB(
-          AppTokens.xl,
-          AppTokens.sm,
-          AppTokens.xl,
-          116,
+    return Stack(
+      children: [
+        // ── Scenery asset (matches Home screen: day / evening / night) ───
+        Positioned(
+          top: 16,
+          right: -16,
+          width: 228,
+          child: IgnorePointer(
+            child: Opacity(
+              opacity: context.isDark ? 0.72 : 1.0,
+              child: Image.asset(
+                _headerSceneryAsset(now),
+                fit: BoxFit.contain,
+                alignment: Alignment.topRight,
+                semanticLabel: 'Header landscape illustration',
+              ),
+            ),
+          ),
         ),
-        children: [
-          // ── Brand row (mobile; desktop shows it in sidebar) ────────────
-          if (!isDesktop)
-            Padding(
-              padding: const EdgeInsets.only(top: 4, bottom: 18),
+
+        SafeArea(
+          bottom: false,
+          child: ListView(
+            padding: const EdgeInsets.fromLTRB(
+              AppTokens.xl,
+              AppTokens.sm,
+              AppTokens.xl,
+              116,
+            ),
+            children: [
+              // ── Brand row (mobile; desktop shows it in sidebar) ────────
+              if (!isDesktop)
+                Padding(
+                  padding: const EdgeInsets.only(top: 4, bottom: 24),
               child: Row(
                 children: [
                   ClipOval(
@@ -503,8 +539,10 @@ class _TasksScreenState extends State<TasksScreen> {
           // ── Calm sunset hills footer ───────────────────────────────────
           const SizedBox(height: 36),
           const _EndOfListIllustration(),
-        ],
-      ),
+            ],
+          ),
+        ),
+      ],
     );
   }
 }
