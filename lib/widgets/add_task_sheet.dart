@@ -16,10 +16,11 @@ Future<void> showTaskEditor({
     return showDialog<void>(
       context: context,
       builder: (context) => Dialog(
-        backgroundColor: AppColors.surface,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(AppTokens.radiusLg),
+        ),
         child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 480),
+          constraints: const BoxConstraints(maxWidth: 500),
           child: _TaskEditorBody(
             store: store,
             existingTask: existingTask,
@@ -33,18 +34,30 @@ Future<void> showTaskEditor({
   return showModalBottomSheet<void>(
     context: context,
     isScrollControlled: true,
-    backgroundColor: AppColors.surface,
-    shape: const RoundedRectangleBorder(
-      borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
-    ),
-    builder: (context) => Padding(
-      padding: EdgeInsets.only(
-        bottom: MediaQuery.viewInsetsOf(context).bottom,
-      ),
-      child: _TaskEditorBody(
-        store: store,
-        existingTask: existingTask,
-        initialDate: initialDate,
+    backgroundColor: Colors.transparent,
+    builder: (context) => DraggableScrollableSheet(
+      initialChildSize: 0.9,
+      minChildSize: 0.5,
+      maxChildSize: 0.95,
+      expand: false,
+      builder: (context, scrollController) => Container(
+        decoration: BoxDecoration(
+          color: context.clrSurface,
+          borderRadius: const BorderRadius.vertical(
+            top: Radius.circular(20),
+          ),
+        ),
+        child: Padding(
+          padding: EdgeInsets.only(
+            bottom: MediaQuery.viewInsetsOf(context).bottom,
+          ),
+          child: _TaskEditorBody(
+            store: store,
+            existingTask: existingTask,
+            initialDate: initialDate,
+            scrollController: scrollController,
+          ),
+        ),
       ),
     ),
   );
@@ -55,11 +68,13 @@ class _TaskEditorBody extends StatefulWidget {
     required this.store,
     this.existingTask,
     this.initialDate,
+    this.scrollController,
   });
 
   final TaskStore store;
   final TodoTask? existingTask;
   final DateTime? initialDate;
+  final ScrollController? scrollController;
 
   @override
   State<_TaskEditorBody> createState() => _TaskEditorBodyState();
@@ -77,6 +92,7 @@ class _TaskEditorBodyState extends State<_TaskEditorBody> {
   late TaskReminder _reminder;
   late TaskRecurrence _recurrence;
   bool _showOptional = false;
+  bool _saving = false;
 
   bool get _isEditing => widget.existingTask != null;
 
@@ -101,10 +117,9 @@ class _TaskEditorBodyState extends State<_TaskEditorBody> {
     } else {
       _titleController = TextEditingController();
       _descController = TextEditingController();
-      final baseDate = widget.initialDate ?? now;
-      _selectedDate = dateOnly(baseDate);
-      final nextHour = (now.hour + 1) % 24;
-      _selectedTime = TimeOfDay(hour: nextHour, minute: 0);
+      final base = widget.initialDate ?? now;
+      _selectedDate = dateOnly(base);
+      _selectedTime = TimeOfDay(hour: (now.hour + 1) % 24, minute: 0);
       _priority = widget.store.defaultPriority;
       _category = widget.store.defaultCategory;
       _reminder = TaskReminder.none;
@@ -121,18 +136,39 @@ class _TaskEditorBodyState extends State<_TaskEditorBody> {
 
   @override
   Widget build(BuildContext context) {
+    final existing = widget.existingTask;
     final dateFmt = DateFormat('EEE, MMM d, yyyy').format(_selectedDate);
     final timeFmt = _selectedTime.format(context);
-    final existing = widget.existingTask;
 
     return SingleChildScrollView(
-      padding: const EdgeInsets.fromLTRB(20, 18, 20, 20),
+      controller: widget.scrollController,
+      padding: const EdgeInsets.fromLTRB(
+        AppTokens.xl,
+        AppTokens.lg,
+        AppTokens.xl,
+        AppTokens.xl,
+      ),
       child: Form(
         key: _formKey,
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
+            // ── Handle bar (mobile) ─────────────────────────────────────
+            if (widget.scrollController != null)
+              Center(
+                child: Container(
+                  width: 36,
+                  height: 4,
+                  margin: const EdgeInsets.only(bottom: 16),
+                  decoration: BoxDecoration(
+                    color: context.clrBorder,
+                    borderRadius: BorderRadius.circular(2),
+                  ),
+                ),
+              ),
+
+            // ── Header row ──────────────────────────────────────────────
             Row(
               children: [
                 Expanded(
@@ -144,32 +180,30 @@ class _TaskEditorBodyState extends State<_TaskEditorBody> {
                 if (_isEditing)
                   IconButton(
                     tooltip: 'Delete task',
-                    icon: const Icon(
-                      Icons.delete_outline,
-                      color: AppColors.danger,
+                    icon: Icon(
+                      Icons.delete_outline_rounded,
+                      color: context.clrDanger,
                     ),
-                    onPressed: () async {
-                      await widget.store.deleteTask(existing!.id);
-                      if (context.mounted) Navigator.of(context).pop();
-                    },
+                    onPressed: _deleteTask,
                   ),
                 IconButton(
                   tooltip: 'Close',
-                  icon: const Icon(Icons.close),
+                  icon: const Icon(Icons.close_rounded),
                   onPressed: () => Navigator.of(context).pop(),
                 ),
               ],
             ),
-            const SizedBox(height: 12),
+            const SizedBox(height: AppTokens.md),
 
-            // Task Name
+            // ── Task title ───────────────────────────────────────────────
             TextFormField(
               controller: _titleController,
               autofocus: !_isEditing,
               textCapitalization: TextCapitalization.sentences,
+              style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w500),
               decoration: const InputDecoration(
                 labelText: 'Task name',
-                hintText: 'e.g., Send weekly report',
+                hintText: 'e.g. Send weekly report',
               ),
               validator: (value) {
                 if (value == null || value.trim().isEmpty) {
@@ -178,9 +212,9 @@ class _TaskEditorBodyState extends State<_TaskEditorBody> {
                 return null;
               },
             ),
-            const SizedBox(height: 14),
+            const SizedBox(height: AppTokens.md),
 
-            // Date & Time row
+            // ── Date & Time ──────────────────────────────────────────────
             Row(
               children: [
                 Expanded(
@@ -191,7 +225,7 @@ class _TaskEditorBodyState extends State<_TaskEditorBody> {
                     onTap: _pickDate,
                   ),
                 ),
-                const SizedBox(width: 10),
+                const SizedBox(width: AppTokens.sm),
                 Expanded(
                   child: _PickerField(
                     label: 'Time',
@@ -202,9 +236,57 @@ class _TaskEditorBodyState extends State<_TaskEditorBody> {
                 ),
               ],
             ),
-            const SizedBox(height: 14),
+            const SizedBox(height: AppTokens.md),
 
-            // Priority & Category row
+            // ── Quick reschedule affordance (edit mode) ────────────────────
+            if (_isEditing) ...[
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      'Currently due '
+                      '${DateFormat('EEE, MMM d, yyyy').format(existing!.dueDate)} '
+                      'at ${DateFormat('h:mm a').format(existing.dueDate)}.',
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: AppTokens.sm),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: Wrap(
+                  spacing: AppTokens.sm,
+                  children: [
+                    ActionChip(
+                      avatar: Icon(
+                        Icons.update_rounded,
+                        size: 16,
+                        color: context.clrPrimary,
+                      ),
+                      label: const Text('Tomorrow'),
+                      onPressed: () => setState(
+                        () => _selectedDate = widget.store.tomorrowDate,
+                      ),
+                    ),
+                    ActionChip(
+                      avatar: Icon(
+                        Icons.today_rounded,
+                        size: 16,
+                        color: context.clrPrimary,
+                      ),
+                      label: const Text('Today'),
+                      onPressed: () => setState(
+                        () => _selectedDate = dateOnly(widget.store.now),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: AppTokens.md),
+            ],
+
+            // ── Priority & Category ──────────────────────────────────────
             Row(
               children: [
                 Expanded(
@@ -225,7 +307,7 @@ class _TaskEditorBodyState extends State<_TaskEditorBody> {
                     },
                   ),
                 ),
-                const SizedBox(width: 10),
+                const SizedBox(width: AppTokens.sm),
                 Expanded(
                   child: DropdownButtonFormField<TaskCategory>(
                     initialValue: _category,
@@ -246,46 +328,51 @@ class _TaskEditorBodyState extends State<_TaskEditorBody> {
                 ),
               ],
             ),
-            const SizedBox(height: 8),
+            const SizedBox(height: 4),
 
-            // Optional fields toggle
+            // ── Optional toggle ──────────────────────────────────────────
             Align(
               alignment: Alignment.centerLeft,
               child: TextButton.icon(
-                onPressed: () => setState(() => _showOptional = !_showOptional),
+                onPressed: () =>
+                    setState(() => _showOptional = !_showOptional),
                 icon: Icon(
                   _showOptional
-                      ? Icons.keyboard_arrow_up
-                      : Icons.keyboard_arrow_down,
+                      ? Icons.keyboard_arrow_up_rounded
+                      : Icons.keyboard_arrow_down_rounded,
                   size: 18,
                 ),
                 label: Text(
                   _showOptional
-                      ? 'Hide optional details'
+                      ? 'Hide details'
                       : 'Add notes, reminder or repeat',
+                  style: const TextStyle(fontSize: 13),
                 ),
               ),
             ),
 
+            // ── Optional fields ──────────────────────────────────────────
             if (_showOptional) ...[
-              const SizedBox(height: 6),
+              const SizedBox(height: 4),
               TextFormField(
                 controller: _descController,
-                maxLines: 2,
+                maxLines: 3,
                 textCapitalization: TextCapitalization.sentences,
                 decoration: const InputDecoration(
-                  labelText: 'Description (optional)',
-                  hintText: 'Add brief notes...',
+                  labelText: 'Notes (optional)',
+                  hintText: 'Add any additional details…',
+                  alignLabelWithHint: true,
                 ),
               ),
-              const SizedBox(height: 12),
+              const SizedBox(height: AppTokens.md),
               Row(
                 children: [
                   Expanded(
                     child: DropdownButtonFormField<TaskReminder>(
                       initialValue: _reminder,
                       isExpanded: true,
-                      decoration: const InputDecoration(labelText: 'Reminder'),
+                      decoration:
+                          const InputDecoration(labelText: 'Reminder'),
                       items: TaskReminder.values
                           .map(
                             (r) => DropdownMenuItem(
@@ -302,7 +389,7 @@ class _TaskEditorBodyState extends State<_TaskEditorBody> {
                       },
                     ),
                   ),
-                  const SizedBox(width: 10),
+                  const SizedBox(width: AppTokens.sm),
                   Expanded(
                     child: DropdownButtonFormField<TaskRecurrence>(
                       initialValue: _recurrence,
@@ -328,24 +415,26 @@ class _TaskEditorBodyState extends State<_TaskEditorBody> {
               ),
             ],
 
-            // Preserved original due date & task history when inspecting existing task
+            // ── Task history ─────────────────────────────────────────────
             if (existing != null && existing.history.isNotEmpty) ...[
-              const SizedBox(height: 14),
+              const SizedBox(height: AppTokens.md),
               Container(
-                padding: const EdgeInsets.all(12),
+                padding: const EdgeInsets.all(AppTokens.md),
                 decoration: BoxDecoration(
-                  color: AppColors.surfaceSubtle,
-                  borderRadius: BorderRadius.circular(10),
+                  color: context.clrSurfaceSubtle,
+                  borderRadius:
+                      BorderRadius.circular(AppTokens.radiusMd),
                 ),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      'Original due date: ${DateFormat('MMM d, yyyy').format(existing.originalDueDate)}',
-                      style: const TextStyle(
-                        fontSize: 12.5,
+                      'Original due date: '
+                      '${DateFormat('MMM d, yyyy').format(existing.originalDueDate)}',
+                      style: TextStyle(
+                        fontSize: 12,
                         fontWeight: FontWeight.w600,
-                        color: AppColors.textPrimary,
+                        color: context.clrTextPrimary,
                       ),
                     ),
                     const SizedBox(height: 6),
@@ -354,9 +443,9 @@ class _TaskEditorBodyState extends State<_TaskEditorBody> {
                             padding: const EdgeInsets.only(top: 2),
                             child: Text(
                               '• ${h.action}',
-                              style: const TextStyle(
-                                fontSize: 12,
-                                color: AppColors.textSecondary,
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                color: context.clrTextSecondary,
                               ),
                             ),
                           ),
@@ -366,10 +455,21 @@ class _TaskEditorBodyState extends State<_TaskEditorBody> {
               ),
             ],
 
-            const SizedBox(height: 18),
+            const SizedBox(height: AppTokens.xl),
+
+            // ── Save button ──────────────────────────────────────────────
             FilledButton(
-              onPressed: _save,
-              child: Text(_isEditing ? 'Save Changes' : 'Add Task'),
+              onPressed: _saving ? null : _save,
+              child: _saving
+                  ? const SizedBox(
+                      width: 20,
+                      height: 20,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: Colors.white,
+                      ),
+                    )
+                  : Text(_isEditing ? 'Save Changes' : 'Add Task'),
             ),
           ],
         ),
@@ -385,9 +485,7 @@ class _TaskEditorBodyState extends State<_TaskEditorBody> {
       firstDate: DateTime(now.year - 2),
       lastDate: DateTime(now.year + 5),
     );
-    if (picked != null) {
-      setState(() => _selectedDate = picked);
-    }
+    if (picked != null) setState(() => _selectedDate = picked);
   }
 
   Future<void> _pickTime() async {
@@ -395,26 +493,66 @@ class _TaskEditorBodyState extends State<_TaskEditorBody> {
       context: context,
       initialTime: _selectedTime,
     );
-    if (picked != null) {
-      setState(() => _selectedTime = picked);
+    if (picked != null) setState(() => _selectedTime = picked);
+  }
+
+  Future<void> _deleteTask() async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Delete task?'),
+        content: Text(
+          '"${widget.existingTask!.title}" will be permanently deleted.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            style: FilledButton.styleFrom(
+              backgroundColor: context.clrDanger,
+            ),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed == true) {
+      await widget.store.deleteTask(widget.existingTask!.id);
+      if (mounted) Navigator.of(context).pop();
     }
   }
 
   Future<void> _save() async {
     if (!_formKey.currentState!.validate()) return;
 
-    final dueDate = DateTime(
-      _selectedDate.year,
-      _selectedDate.month,
-      _selectedDate.day,
-      _selectedTime.hour,
-      _selectedTime.minute,
-    );
+    setState(() => _saving = true);
+    try {
+      final dueDate = DateTime(
+        _selectedDate.year,
+        _selectedDate.month,
+        _selectedDate.day,
+        _selectedTime.hour,
+        _selectedTime.minute,
+      );
 
-    final existing = widget.existingTask;
-    if (existing != null) {
-      await widget.store.updateTask(
-        existing.copyWith(
+      final existing = widget.existingTask;
+      if (existing != null) {
+        await widget.store.updateTask(
+          existing.copyWith(
+            title: _titleController.text.trim(),
+            dueDate: dueDate,
+            priority: _priority,
+            category: _category,
+            description: _descController.text.trim(),
+            reminder: _reminder,
+            recurrence: _recurrence,
+          ),
+        );
+      } else {
+        await widget.store.addTask(
           title: _titleController.text.trim(),
           dueDate: dueDate,
           priority: _priority,
@@ -422,23 +560,16 @@ class _TaskEditorBodyState extends State<_TaskEditorBody> {
           description: _descController.text.trim(),
           reminder: _reminder,
           recurrence: _recurrence,
-        ),
-      );
-    } else {
-      await widget.store.addTask(
-        title: _titleController.text.trim(),
-        dueDate: dueDate,
-        priority: _priority,
-        category: _category,
-        description: _descController.text.trim(),
-        reminder: _reminder,
-        recurrence: _recurrence,
-      );
+        );
+      }
+      if (mounted) Navigator.of(context).pop();
+    } finally {
+      if (mounted) setState(() => _saving = false);
     }
-
-    if (mounted) Navigator.of(context).pop();
   }
 }
+
+// ── Picker field ──────────────────────────────────────────────────────────
 
 class _PickerField extends StatelessWidget {
   const _PickerField({
@@ -457,18 +588,15 @@ class _PickerField extends StatelessWidget {
   Widget build(BuildContext context) {
     return InkWell(
       onTap: onTap,
-      borderRadius: BorderRadius.circular(10),
+      borderRadius: BorderRadius.circular(AppTokens.radiusMd),
       child: InputDecorator(
         decoration: InputDecoration(
           labelText: label,
-          suffixIcon: Icon(icon, size: 18, color: AppColors.textSecondary),
+          suffixIcon: Icon(icon, size: 17, color: context.clrTextSecondary),
         ),
         child: Text(
           value,
-          style: const TextStyle(
-            fontSize: 14,
-            color: AppColors.textPrimary,
-          ),
+          style: const TextStyle(fontSize: 14),
           overflow: TextOverflow.ellipsis,
         ),
       ),

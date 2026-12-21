@@ -1,0 +1,39 @@
+name: flutter_local_notifications
+description: >-
+  Local fork of flutter_local_notifications 22.3.3 used by DPS TODO with the
+  Windows plugin wiring removed, so the Windows desktop target compiles
+  without the Visual Studio C++ ATL component. Windows desktop notification
+  calls become internal no-ops; Android, iOS, macOS, Linux and web plugin
+  behaviour is unchanged.
+version: 22.3.3+local
+publish_to: 'none'
+
+dependencies:
+  clock: ^1.1.0
+  flutter:
+    sdk: flutter
+  flutter_local_notifications_linux: ^8.0.2
+  flutter_local_notifications_web: ^1.0.0
+  flutter_local_notifications_platform_interface: ^12.2.0
+  timezone: ^0.11.0
+
+flutter:
+  plugin:
+    platforms:
+      android:
+        package: com.dexterous.flutterlocalnotifications
+        pluginClass: FlutterLocalNotificationsPlugin
+        dartPluginClass: AndroidFlutterLocalNotificationsPlugin
+      ios:
+        pluginClass: FlutterLocalNotificationsPlugin
+        dartPluginClass: IOSFlutterLocalNotificationsPlugin
+      macos:
+        pluginClass: FlutterLocalNotificationsPlugin
+        dartPluginClass: MacOSFlutterLocalNotificationsPlugin
+      linux:
+        default_package: flutter_local_notifications_linux
+      web:
+        default_package: flutter_local_notifications_web
+
+environment:
+  sdk: ">=3.10.0 <4.0.0"

@@ -9,7 +9,19 @@ enum TaskPriority {
   const TaskPriority(this.label);
   final String label;
 
-  Color get color {
+  Color color(BuildContext context) {
+    switch (this) {
+      case TaskPriority.high:
+        return context.clrDanger;
+      case TaskPriority.medium:
+        return context.clrWarning;
+      case TaskPriority.low:
+        return context.clrTextMuted;
+    }
+  }
+
+  // Static fallback for non-BuildContext usage (e.g. notification service)
+  Color get staticColor {
     switch (this) {
       case TaskPriority.high:
         return AppColors.danger;
@@ -72,6 +84,15 @@ enum NotificationScope {
   final String label;
 }
 
+enum ThemePreference {
+  system('System default'),
+  light('Light'),
+  dark('Dark');
+
+  const ThemePreference(this.label);
+  final String label;
+}
+
 class TaskHistoryEntry {
   const TaskHistoryEntry({
     required this.timestamp,
@@ -117,6 +138,8 @@ class TodoTask {
 
   final String id;
   final String title;
+
+  /// Full datetime including time of day.
   final DateTime dueDate;
   final DateTime originalDueDate;
   final TaskPriority priority;
@@ -127,6 +150,14 @@ class TodoTask {
   final TaskReminder reminder;
   final TaskRecurrence recurrence;
   final List<TaskHistoryEntry> history;
+
+  /// Stable notification identifier derived from the task ID.
+  /// Uses the hash of the first 8 hex chars so it fits in a 32-bit int.
+  int get notificationId {
+    // Take the first 8 characters of the id string and fold into an int.
+    final seed = id.length > 8 ? id.substring(0, 8) : id;
+    return seed.codeUnits.fold(0, (prev, c) => (prev * 31 + c) & 0x7FFFFFFF);
+  }
 
   bool isDueToday(DateTime now) => isSameDay(dueDate, now);
 
@@ -142,6 +173,8 @@ class TodoTask {
   }
 
   bool get wasCarriedForward => !isSameDay(dueDate, originalDueDate);
+
+  bool get hasReminder => reminder != TaskReminder.none;
 
   TodoTask copyWith({
     String? id,

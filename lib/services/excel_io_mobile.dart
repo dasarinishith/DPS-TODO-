@@ -9,11 +9,10 @@ Future<String> saveAndShareExcel(Uint8List bytes, String fileName) async {
   final file = File('${dir.path}/$fileName');
   await file.writeAsBytes(bytes, flush: true);
 
-  await SharePlus.instance.share(
-    ShareParams(
-      files: [XFile(file.path)],
-      subject: 'DPS TODO Tasks (Excel)',
-    ),
+  // share_plus v10 static API
+  await Share.shareXFiles(
+    [XFile(file.path)],
+    subject: 'DPS TODO Tasks (Excel)',
   );
   return 'Saved to ${file.path}';
 }

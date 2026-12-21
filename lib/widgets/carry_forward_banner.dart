@@ -1,206 +1,127 @@
 import 'package:flutter/material.dart';
-import 'package:intl/intl.dart';
 
-import '../models/task.dart';
 import '../state/task_store.dart';
 import '../theme/app_theme.dart';
+import 'app_snackbar.dart';
+import 'carry_forward_review_sheet.dart';
 
-class CarryForwardBanner extends StatefulWidget {
-  const CarryForwardBanner({
-    super.key,
-    required this.store,
-  });
-
+/// Small, once-per-day prompt about unfinished tasks from previous dates.
+///
+/// Offers three choices and never changes task dates silently:
+/// 1. Move all to today.
+/// 2. Review individually (bulk selection sheet).
+/// 3. Keep their original dates (dismisses the prompt for today).
+class CarryForwardBanner extends StatelessWidget {
+  const CarryForwardBanner({super.key, required this.store});
   final TaskStore store;
 
   @override
-  State<CarryForwardBanner> createState() => _CarryForwardBannerState();
-}
-
-class _CarryForwardBannerState extends State<CarryForwardBanner> {
-  bool _expanded = false;
-
-  @override
   Widget build(BuildContext context) {
-    final yesterdayTasks = widget.store.yesterdayUnfinishedTasks;
-    final allOverdue = widget.store.allOverdueTasks;
+    if (!store.shouldShowCarryForwardPrompt) {
+      return const SizedBox.shrink();
+    }
 
-    if (allOverdue.isEmpty) return const SizedBox.shrink();
-
-    final countYesterday = yesterdayTasks.length;
-    final olderCount = allOverdue.length - countYesterday;
+    final overdue = store.allOverdueTasks;
+    final yesterdayCount = store.yesterdayUnfinishedTasks.length;
+    final olderCount = overdue.length - yesterdayCount;
 
     final String headline;
-    if (countYesterday > 0) {
-      final noun = countYesterday == 1 ? 'task' : 'tasks';
-      headline = 'You have $countYesterday unfinished $noun from yesterday.';
+    if (yesterdayCount > 0) {
+      final noun = yesterdayCount == 1 ? 'task' : 'tasks';
+      headline =
+          'You have $yesterdayCount unfinished $noun from yesterday.';
     } else {
       final noun = olderCount == 1 ? 'task' : 'tasks';
       headline = 'You have $olderCount overdue $noun from earlier.';
     }
 
-    return Container(
+    final warnColor = context.clrWarning;
+    final warnSoft = context.clrWarningSoft;
+    final warnBorder = context.clrWarningBorder;
+
+    return AnimatedContainer(
+      duration: AppTokens.medium,
       decoration: BoxDecoration(
-        color: AppColors.warningSoft,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: AppColors.warningBorder),
+        color: warnSoft,
+        borderRadius: BorderRadius.circular(AppTokens.radiusLg),
+        border: Border.all(color: warnBorder),
       ),
-      padding: const EdgeInsets.all(14),
+      padding: const EdgeInsets.all(AppTokens.md),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Padding(
-                padding: EdgeInsets.only(top: 1),
+              Padding(
+                padding: const EdgeInsets.only(top: 1),
                 child: Icon(
                   Icons.warning_amber_rounded,
                   size: 20,
-                  color: AppColors.warning,
+                  color: warnColor,
                 ),
               ),
-              const SizedBox(width: 10),
+              const SizedBox(width: AppTokens.sm),
               Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      headline,
-                      style: const TextStyle(
-                        fontSize: 14,
-                        fontWeight: FontWeight.w600,
-                        color: AppColors.textPrimary,
-                      ),
-                    ),
-                    if (countYesterday > 0 && olderCount > 0) ...[
-                      const SizedBox(height: 2),
-                      Text(
-                        'Plus $olderCount older overdue ${olderCount == 1 ? 'task' : 'tasks'}.',
-                        style: const TextStyle(
-                          fontSize: 12.5,
-                          color: AppColors.textSecondary,
-                        ),
-                      ),
-                    ],
-                  ],
+                child: Text(
+                  headline,
+                  style: TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w600,
+                    color: context.clrTextPrimary,
+                  ),
                 ),
-              ),
-              TextButton(
-                onPressed: () => setState(() => _expanded = !_expanded),
-                style: TextButton.styleFrom(
-                  minimumSize: const Size(44, 36),
-                  padding: const EdgeInsets.symmetric(horizontal: 8),
-                ),
-                child: Text(_expanded ? 'Hide' : 'Review'),
               ),
             ],
           ),
-          const SizedBox(height: 10),
+          const SizedBox(height: AppTokens.sm),
           Wrap(
-            spacing: 8,
-            runSpacing: 8,
+            spacing: AppTokens.sm,
+            runSpacing: AppTokens.sm,
             children: [
-              _ActionChipButton(
-                label: 'Keep for today',
+              _ActionChip(
+                label: 'Move all to today',
                 isPrimary: true,
                 onPressed: () async {
-                  for (final t in allOverdue) {
-                    await widget.store.keepForToday(t.id);
-                  }
+                  final previousDates = await store.moveOverdueToToday();
+                  await store.dismissCarryForwardPrompt();
+                  if (!context.mounted) return;
+                  showAppSnackBar(
+                    context,
+                    'Moved ${previousDates.length} '
+                    '${previousDates.length == 1 ? 'task' : 'tasks'} to today.',
+                    onUndo: () async {
+                      await store.restoreDueDates(previousDates);
+                    },
+                  );
                 },
               ),
-              _ActionChipButton(
-                label: 'Reschedule',
-                onPressed: () => _rescheduleList(context, allOverdue),
+              _ActionChip(
+                label: 'Review individually',
+                onPressed: () =>
+                    showCarryForwardReviewSheet(context: context, store: store),
               ),
-              _ActionChipButton(
-                label: 'Mark completed',
+              _ActionChip(
+                label: 'Keep original dates',
                 onPressed: () async {
-                  for (final t in allOverdue) {
-                    await widget.store.markCompleted(t.id);
-                  }
+                  await store.dismissCarryForwardPrompt();
+                  if (!context.mounted) return;
+                  showAppSnackBar(
+                    context,
+                    'Left their dates unchanged.',
+                  );
                 },
               ),
             ],
           ),
-          if (_expanded) ...[
-            const SizedBox(height: 12),
-            const Divider(height: 1, color: AppColors.warningBorder),
-            const SizedBox(height: 8),
-            ...allOverdue.map((task) {
-              final origFmt = DateFormat('MMM d').format(task.originalDueDate);
-              return Padding(
-                padding: const EdgeInsets.symmetric(vertical: 6),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            task.title,
-                            style: const TextStyle(
-                              fontSize: 13.5,
-                              fontWeight: FontWeight.w500,
-                              color: AppColors.textPrimary,
-                            ),
-                          ),
-                          Text(
-                            'Due $origFmt · ${task.category.label}',
-                            style: const TextStyle(
-                              fontSize: 12,
-                              color: AppColors.textSecondary,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    IconButton(
-                      tooltip: 'Keep for today',
-                      icon: const Icon(Icons.today_outlined, size: 19),
-                      onPressed: () => widget.store.keepForToday(task.id),
-                    ),
-                    IconButton(
-                      tooltip: 'Reschedule',
-                      icon: const Icon(Icons.event_outlined, size: 19),
-                      onPressed: () => _rescheduleList(context, [task]),
-                    ),
-                    IconButton(
-                      tooltip: 'Mark completed',
-                      icon: const Icon(Icons.check_circle_outline, size: 19),
-                      onPressed: () => widget.store.markCompleted(task.id),
-                    ),
-                  ],
-                ),
-              );
-            }),
-          ],
         ],
       ),
     );
   }
-
-  Future<void> _rescheduleList(
-    BuildContext context,
-    List<TodoTask> tasks,
-  ) async {
-    final now = widget.store.now;
-    final picked = await showDatePicker(
-      context: context,
-      initialDate: now.add(const Duration(days: 1)),
-      firstDate: dateOnly(now),
-      lastDate: now.add(const Duration(days: 365 * 2)),
-    );
-    if (picked == null) return;
-    for (final t in tasks) {
-      await widget.store.rescheduleTask(t.id, picked);
-    }
-  }
 }
 
-class _ActionChipButton extends StatelessWidget {
-  const _ActionChipButton({
+class _ActionChip extends StatelessWidget {
+  const _ActionChip({
     required this.label,
     required this.onPressed,
     this.isPrimary = false,
@@ -215,14 +136,20 @@ class _ActionChipButton extends StatelessWidget {
     return OutlinedButton(
       onPressed: onPressed,
       style: OutlinedButton.styleFrom(
-        backgroundColor: isPrimary ? AppColors.surface : Colors.transparent,
-        foregroundColor: isPrimary ? AppColors.primary : AppColors.textPrimary,
+        backgroundColor:
+            isPrimary ? context.clrSurface : Colors.transparent,
+        foregroundColor:
+            isPrimary ? context.clrPrimary : context.clrTextPrimary,
         side: BorderSide(
-          color: isPrimary ? AppColors.primaryBorder : AppColors.warningBorder,
+          color: isPrimary
+              ? context.clrPrimaryBorder
+              : context.clrWarningBorder,
         ),
-        minimumSize: const Size(44, 38),
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+        minimumSize: const Size(44, 36),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(8),
+        ),
         textStyle: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
       ),
       child: Text(label),

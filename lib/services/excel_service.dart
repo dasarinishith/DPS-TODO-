@@ -66,13 +66,13 @@ class ExcelService {
   }
 
   static Future<List<TodoTask>?> importTasks(DateTime now) async {
-    final files = await FilePicker.pickFiles(
+    final result = await FilePicker.platform.pickFiles(
       type: FileType.custom,
       allowedExtensions: const ['xlsx'],
     );
-    if (files.isEmpty) return null;
+    if (result == null || result.files.isEmpty) return null;
 
-    final bytes = await files.first.xFile.readAsBytes();
+    final bytes = await result.files.first.xFile.readAsBytes();
 
     final excel = Excel.decodeBytes(bytes);
     if (excel.tables.isEmpty) {

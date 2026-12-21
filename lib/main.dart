@@ -26,11 +26,18 @@ class DpsTodoApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return MaterialApp(
-      title: 'DPS TODO',
-      debugShowCheckedModeBanner: false,
-      theme: AppTheme.light(),
-      home: AppShell(store: store),
+    return ListenableBuilder(
+      listenable: store,
+      builder: (context, _) {
+        return MaterialApp(
+          title: 'DPS TODO',
+          debugShowCheckedModeBanner: false,
+          theme: AppTheme.light(),
+          darkTheme: AppTheme.dark(),
+          themeMode: store.themeMode,
+          home: AppShell(store: store),
+        );
+      },
     );
   }
 }
