@@ -719,7 +719,7 @@ class _TaskEditorBodyState extends State<_TaskEditorBody> {
           FilledButton(
             onPressed: () => Navigator.of(ctx).pop(true),
             style: FilledButton.styleFrom(
-              backgroundColor: context.clrDanger,
+              backgroundColor: ctx.clrDanger,
             ),
             child: const Text('Delete'),
           ),
@@ -728,7 +728,10 @@ class _TaskEditorBodyState extends State<_TaskEditorBody> {
     );
     if (confirmed == true) {
       await widget.store.deleteTask(widget.existingTask!.id);
-      if (mounted) Navigator.of(context).pop();
+      if (mounted) {
+        FocusScope.of(context).unfocus();
+        Navigator.of(context).pop();
+      }
     }
   }
 

@@ -732,6 +732,7 @@ class _TaskBox extends StatelessWidget {
           children: tasks
               .map(
                 (task) => TaskRow(
+                  key: ValueKey(task.id),
                   task: task,
                   now: now,
                   onToggle: () => store.toggleComplete(task.id),

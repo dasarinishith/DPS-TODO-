@@ -529,6 +529,7 @@ class _TaskCard extends StatelessWidget {
     return Column(
       children: tasks.map<Widget>((task) {
         return Padding(
+          key: ValueKey(task.id),
           padding: const EdgeInsets.only(bottom: 12),
           child: Container(
             decoration: BoxDecoration(
