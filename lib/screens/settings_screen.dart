@@ -6,6 +6,7 @@ import '../services/excel_service.dart';
 import '../services/sync_service.dart';
 import '../state/task_store.dart';
 import '../theme/app_theme.dart';
+import '../widgets/notification_health_panel.dart';
 
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({super.key, required this.store});
@@ -533,31 +534,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ],
             ),
           ),
-          const SizedBox(height: 12),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 4),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Icon(
-                  Icons.info_outline_rounded,
-                  size: 18,
-                  color: context.clrTextSecondary,
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    'Not getting notifications? Check permission in device Settings.',
-                    style: TextStyle(
-                      fontSize: 12.5,
-                      color: context.clrTextSecondary,
-                      height: 1.35,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
+          const SizedBox(height: 10),
+
+          // ── Notification health panel ──────────────────────────────────
+          const _SurfaceCard(child: NotificationHealthPanel()),
           const SizedBox(height: AppTokens.xxl),
 
           // ── Task defaults ──────────────────────────────────────────────

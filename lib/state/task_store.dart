@@ -246,8 +246,6 @@ class TaskStore extends ChangeNotifier {
   final DateTime Function() _nowProvider;
   final SyncService _syncService;
 
-  static const String defaultUserName = 'aqua dps';
-
   // ── State ────────────────────────────────────────────────────────────────
   List<TodoTask> _tasks = [];
   Map<String, TodoTask> _tombstones = {};
@@ -261,7 +259,7 @@ class TaskStore extends ChangeNotifier {
   NotificationScope _notificationScope = NotificationScope.allTasks;
   TaskReminder _defaultReminderTime = TaskReminder.tenMinBefore;
   ThemePreference _themePreference = ThemePreference.system;
-  String _userName = defaultUserName;
+  String _userName = '';
   String? _loadWarning;
 
   // ── Derived-view cache ───────────────────────────────────────────────────
@@ -366,9 +364,9 @@ class TaskStore extends ChangeNotifier {
         ThemePreference.system,
       );
       final savedName = prefs.getString(_userNameKey);
-      _userName = (savedName != null && savedName.trim().isNotEmpty)
-          ? savedName.trim()
-          : defaultUserName;
+      // Empty means "not set": the greeting stays plain and Settings shows
+      // its "Your name / Tap to set up" affordance until the user opts in.
+      _userName = (savedName != null) ? savedName.trim() : '';
       _cfDismissedDate = prefs.getString(_cfDismissedDateKey) ?? '';
       final savedNextId = prefs.getInt(_nextNotificationIdKey);
       _nextNotificationId =
@@ -1159,10 +1157,14 @@ class TaskStore extends ChangeNotifier {
 
   /// Prompts for notification permission once on fresh install when reminders
   /// default to on. Only marks the prompt as completed after the platform
-  /// actually checks/shows the permission dialog.
+  /// actually checks/shows the permission dialog. Also requests exact-alarm
+  /// permission on Android 12+ so standard reminders are scheduled with
+  /// exactAllowWhileIdle instead of delayed inexact scheduling.
   Future<void> ensureNotificationPermissionPrompted() async {
     if (!_notificationsEnabled || _notificationPermissionPrompted) return;
     final granted = await NotificationService.instance.requestPermission();
+    // Exact alarms are required for on-time delivery of standard reminders.
+    await NotificationService.instance.requestExactAlarmPermission();
     if (NotificationService.instance.permissionChecked) {
       _notificationPermissionPrompted = true;
       await _prefs?.setBool(_notifPermissionPromptedKey, true);
@@ -1198,6 +1200,9 @@ class TaskStore extends ChangeNotifier {
       _notificationPermissionPrompted = true;
       await _prefs?.setBool(_notifPermissionPromptedKey, true);
       final granted = await NotificationService.instance.requestPermission();
+      // Keep exact-alarm permission in sync whenever reminders are switched
+      // back on; without it standard reminders degrade to inexact delays.
+      await NotificationService.instance.requestExactAlarmPermission();
       if (NotificationService.instance.permissionChecked) {
         _notificationPermissionDenied = !granted;
         if (!granted) {
